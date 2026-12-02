@@ -1,11 +1,6 @@
 // ==========================================================================
-// SOP AP GENERATOR v3.0 - UPTD PUSKESMAS JAMBESARI
-// Standar PermenPANRB No. 35/2012:
-// - Arial 10/11/12 pt (default 11 pt)
-// - Tanpa Footer & Tanpa Banner Lanjutan
-// - Kolom Keterangan 100% Input Manual
-// - Tinggi Tabel Halaman Penuh Menutup Rapat Hingga Margin Bawah
-// - Panah SVG Presisi Anti-Geser Saat Print/PDF
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.1)
+// Standar PermenPANRB No. 35/2012
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -23,8 +18,15 @@ var FONT_PRESETS = {
 
 var currentPaperMode = 'a4-portrait';
 var currentFontSize = 11;
+var currentOffPageStyle = 'none'; // 'none' (PermenPANRB 35/2012), 'number' (1,2,3), 'letter' (A,B,C)
+var isManualNomorSOP = false;
 var customLogoDataUrl = '';
 var totalPages = 1;
+
+var showHistoris = false;
+var historisList = [
+    { yangDiubah: '', isiPerubahan: '', tglBerlaku: '' }
+];
 
 var dasarHukumList = [
     "Undang-Undang Nomor 17 Tahun 2023 tentang Kesehatan",
@@ -51,6 +53,7 @@ var stepsList = [
         kelengkapan: "KTP / Rujukan",
         output: "Berkas diteliti",
         keterangan: "",
+        nextTarget: "",
         q1: "", target1: "", q2: "", target2: ""
     },
     {
@@ -61,6 +64,7 @@ var stepsList = [
         kelengkapan: "Berkas",
         output: "Keputusan",
         keterangan: "",
+        nextTarget: "",
         q1: "Ya", target1: "", q2: "Tidak", target2: ""
     },
     {
@@ -71,25 +75,58 @@ var stepsList = [
         kelengkapan: "SIMPUS",
         output: "Kartu Rawat Inap",
         keterangan: "",
+        nextTarget: "",
         q1: "", target1: "", q2: "", target2: ""
     },
     {
         kegiatan: "Melakukan serah terima pasien dan berkas rekam medis ke ruang perawatan",
         pelaksana: "Perawat Rawat Inap",
-        jenis: "start",
+        jenis: "end",
         waktu: "5 Menit",
         kelengkapan: "Berkas RM",
         output: "Pasien diterima",
         keterangan: "",
+        nextTarget: "",
         q1: "", target1: "", q2: "", target2: ""
     }
 ];
 
+function getTodayISO() {
+    var d = new Date();
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+}
+
+function getTodayFileStamp() {
+    var d = new Date();
+    var day = String(d.getDate()).padStart(2, '0');
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var y = d.getFullYear();
+    return day + '-' + m + '-' + y;
+}
+
 window.addEventListener('DOMContentLoaded', function () {
+    // Default tanggal pembuatan, tanggal efektif, dan tahun nomor SOP = tanggal/tahun sistem saat ini
+    var now = new Date();
+    var todayISO = getTodayISO();
+    var currentYear = String(now.getFullYear());
+
+    var elTglBuat = document.getElementById('inpTglBuat');
+    var elTglEfektif = document.getElementById('inpTglEfektif');
+    var elTahun = document.getElementById('inpTahun');
+
+    if (elTglBuat && !elTglBuat.value) elTglBuat.value = todayISO;
+    if (elTglEfektif && !elTglEfektif.value) elTglEfektif.value = todayISO;
+    if (elTahun && !elTahun.value.trim()) elTahun.value = currentYear;
+
+    syncNomorSOPFromParts(true);
     applyPaperModeStyles(currentPaperMode);
     applyFontPreset(currentFontSize);
     renderTags();
     renderStepsBuilder();
+    renderHistorisBuilder();
     updatePreview();
 
     if (document.fonts && document.fonts.ready) {
@@ -112,7 +149,48 @@ window.addEventListener('afterprint', function () {
 });
 
 // ==========================================================================
-// PENGATURAN KERTAS, ORIENTASI, UKURAN FONT, & LOGO
+// PENGATURAN NOMOR SOP (OTOMATIS + MANUAL OVERRIDE)
+// ==========================================================================
+
+function assembleNomorSOP() {
+    var depan = (document.getElementById('inpKodeDepan').value || '').trim();
+    var urut = (document.getElementById('inpNoSOP').value || '').trim();
+    var unit = (document.getElementById('inpKodeUnit').value || '').trim();
+    var tahun = (document.getElementById('inpTahun').value || '').trim() || String(new Date().getFullYear());
+    var parts = [];
+    if (depan) parts.push(depan);
+    if (urut) parts.push(urut);
+    if (unit) parts.push(unit);
+    if (tahun) parts.push(tahun);
+    return parts.join('/');
+}
+
+function syncNomorSOPFromParts(skipPreview) {
+    isManualNomorSOP = false;
+    var elFinal = document.getElementById('inpNomorSOPLengkap');
+    if (elFinal) {
+        elFinal.value = assembleNomorSOP();
+    }
+    if (!skipPreview) {
+        updatePreview();
+    }
+}
+
+function onManualNomorSOPInput() {
+    isManualNomorSOP = true;
+    updatePreview();
+}
+
+function resetNomorSOPAuto() {
+    var elTahun = document.getElementById('inpTahun');
+    if (elTahun && !elTahun.value.trim()) {
+        elTahun.value = String(new Date().getFullYear());
+    }
+    syncNomorSOPFromParts(false);
+}
+
+// ==========================================================================
+// PENGATURAN KERTAS, ORIENTASI, UKURAN FONT, OFF-PAGE, & LOGO
 // ==========================================================================
 
 function setPaperMode(modeKey) {
@@ -163,6 +241,23 @@ function applyFontPreset(ptVal) {
     root.style.setProperty('--sop-instansi-size', p.instansi);
 }
 
+function setOffPageStyle(styleKey) {
+    if (styleKey !== 'none' && styleKey !== 'number' && styleKey !== 'letter') return;
+    currentOffPageStyle = styleKey;
+    var buttons = document.querySelectorAll('.offpage-btn');
+    for (var i = 0; i < buttons.length; i++) {
+        buttons[i].classList.toggle('active', buttons[i].getAttribute('data-offpage') === styleKey);
+    }
+    updatePreview();
+}
+
+function getConnectorSymbolText(breakIndex) {
+    if (currentOffPageStyle === 'none') return '';
+    if (currentOffPageStyle === 'number') return String(breakIndex + 1);
+    var letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    return letters[breakIndex % letters.length];
+}
+
 function handleLogoUpload(event) {
     var file = event.target.files && event.target.files[0];
     if (!file) return;
@@ -181,6 +276,317 @@ function printSOP() {
         drawConnectors();
         window.print();
     });
+}
+
+// ==========================================================================
+// SIMPAN & UPLOAD DRAF SOP DALAM FORMAT CSV (RFC 4180 + UTF-8 BOM)
+// ==========================================================================
+
+function csvEscape(val) {
+    var s = String(val === undefined || val === null ? '' : val);
+    if (/[",\r\n]/.test(s)) {
+        return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+}
+
+function csvRow(cols) {
+    return cols.map(csvEscape).join(',');
+}
+
+function parseCSV(text) {
+    if (!text) return [];
+    if (text.charCodeAt(0) === 0xFEFF) {
+        text = text.slice(1);
+    }
+    var rows = [];
+    var row = [];
+    var cur = '';
+    var inQuotes = false;
+
+    for (var i = 0; i < text.length; i++) {
+        var ch = text[i];
+        var next = text[i + 1];
+
+        if (inQuotes) {
+            if (ch === '"' && next === '"') {
+                cur += '"';
+                i++;
+            } else if (ch === '"') {
+                inQuotes = false;
+            } else {
+                cur += ch;
+            }
+        } else {
+            if (ch === '"') {
+                inQuotes = true;
+            } else if (ch === ',') {
+                row.push(cur);
+                cur = '';
+            } else if (ch === '\r' && next === '\n') {
+                row.push(cur);
+                rows.push(row);
+                row = [];
+                cur = '';
+                i++;
+            } else if (ch === '\n' || ch === '\r') {
+                row.push(cur);
+                rows.push(row);
+                row = [];
+                cur = '';
+            } else {
+                cur += ch;
+            }
+        }
+    }
+
+    if (cur.length > 0 || row.length > 0) {
+        row.push(cur);
+        rows.push(row);
+    }
+    return rows;
+}
+
+function sanitizeFilename(name) {
+    return name
+        .replace(/[\\/:*?"<>|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120);
+}
+
+function saveToCSV() {
+    var lines = [];
+    lines.push(csvRow(['TIPE', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']));
+
+    var metaFields = [
+        ['appVersion', '4.1'],
+        ['paperMode', currentPaperMode],
+        ['fontSize', String(currentFontSize)],
+        ['offPageStyle', currentOffPageStyle],
+        ['cfgPemda', document.getElementById('cfgPemda').value],
+        ['cfgDinas', document.getElementById('cfgDinas').value],
+        ['cfgPuskesmas', document.getElementById('cfgPuskesmas').value],
+        ['cfgKaPuskesmas', document.getElementById('cfgKaPuskesmas').value],
+        ['cfgNipKa', document.getElementById('cfgNipKa').value],
+        ['inpJudul', document.getElementById('inpJudul').value],
+        ['inpKodeDepan', document.getElementById('inpKodeDepan').value],
+        ['inpNoSOP', document.getElementById('inpNoSOP').value],
+        ['inpKodeUnit', document.getElementById('inpKodeUnit').value],
+        ['inpTahun', document.getElementById('inpTahun').value],
+        ['inpNomorSOPLengkap', document.getElementById('inpNomorSOPLengkap').value],
+        ['isManualNomorSOP', isManualNomorSOP ? '1' : '0'],
+        ['inpTglBuat', document.getElementById('inpTglBuat').value],
+        ['inpTglRevisi', document.getElementById('inpTglRevisi').value],
+        ['inpTglEfektif', document.getElementById('inpTglEfektif').value],
+        ['inpPeringatan', document.getElementById('inpPeringatan').value],
+        ['inpKualifikasi', document.getElementById('inpKualifikasi').value],
+        ['inpPeralatan', document.getElementById('inpPeralatan').value],
+        ['InpPencatatan', document.getElementById('InpPencatatan').value],
+        ['showHistoris', showHistoris ? 'ya' : 'tidak']
+    ];
+
+    for (var m = 0; m < metaFields.length; m++) {
+        lines.push(csvRow(['META', metaFields[m][0], metaFields[m][1]]));
+    }
+
+    for (var d = 0; d < dasarHukumList.length; d++) {
+        lines.push(csvRow(['DASAR_HUKUM', dasarHukumList[d]]));
+    }
+
+    for (var k = 0; k < keterkaitanList.length; k++) {
+        lines.push(csvRow(['KETERKAITAN', keterkaitanList[k]]));
+    }
+
+    for (var p = 0; p < pelaksanaList.length; p++) {
+        lines.push(csvRow(['PELAKSANA', pelaksanaList[p]]));
+    }
+
+    for (var s = 0; s < stepsList.length; s++) {
+        var st = stepsList[s];
+        lines.push(csvRow([
+            'LANGKAH',
+            st.kegiatan || '',
+            st.pelaksana || '',
+            st.jenis || 'process',
+            st.kelengkapan || '',
+            st.waktu || '',
+            st.output || '',
+            st.keterangan || '',
+            st.nextTarget || '',
+            st.q1 || '',
+            st.target1 || '',
+            st.q2 || '',
+            st.target2 || ''
+        ]));
+    }
+
+    for (var h = 0; h < historisList.length; h++) {
+        var hi = historisList[h];
+        lines.push(csvRow(['HISTORIS', hi.yangDiubah || '', hi.isiPerubahan || '', hi.tglBerlaku || '']));
+    }
+
+    var csvContent = '\uFEFF' + lines.join('\r\n');
+    var blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+
+    var judulRaw = (document.getElementById('inpJudul').value || '').trim();
+    var baseName = sanitizeFilename(judulRaw);
+    if (!baseName) {
+        baseName = getTodayFileStamp();
+    }
+
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = baseName + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+
+function uploadFromCSV(event) {
+    var file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    var reader = new FileReader();
+    reader.onload = function (e) {
+        try {
+            var rows = parseCSV(e.target.result);
+            if (!rows || rows.length < 2) {
+                alert('Berkas CSV kosong atau format tidak dikenali.');
+                return;
+            }
+
+            var metaMap = {};
+            var newDasar = [];
+            var newKet = [];
+            var newPel = [];
+            var newSteps = [];
+            var newHistoris = [];
+            var foundValidRecord = false;
+
+            for (var r = 0; r < rows.length; r++) {
+                var cols = rows[r];
+                var tipe = (cols[0] || '').trim().toUpperCase();
+                if (tipe === 'META' && cols[1]) {
+                    metaMap[cols[1].trim()] = cols[2] !== undefined ? cols[2] : '';
+                    foundValidRecord = true;
+                } else if (tipe === 'DASAR_HUKUM' && cols[1] !== undefined) {
+                    newDasar.push(cols[1]);
+                    foundValidRecord = true;
+                } else if (tipe === 'KETERKAITAN' && cols[1] !== undefined) {
+                    newKet.push(cols[1]);
+                    foundValidRecord = true;
+                } else if (tipe === 'PELAKSANA' && cols[1] !== undefined) {
+                    newPel.push(cols[1]);
+                    foundValidRecord = true;
+                } else if (tipe === 'LANGKAH') {
+                    newSteps.push({
+                        kegiatan: cols[1] || '',
+                        pelaksana: cols[2] || '',
+                        jenis: cols[3] || 'process',
+                        kelengkapan: cols[4] || '',
+                        waktu: cols[5] || '',
+                        output: cols[6] || '',
+                        keterangan: cols[7] || '',
+                        nextTarget: cols[8] || '',
+                        q1: cols[9] || '',
+                        target1: cols[10] || '',
+                        q2: cols[11] || '',
+                        target2: cols[12] || ''
+                    });
+                    foundValidRecord = true;
+                } else if (tipe === 'HISTORIS') {
+                    newHistoris.push({
+                        yangDiubah: cols[1] || '',
+                        isiPerubahan: cols[2] || '',
+                        tglBerlaku: cols[3] || ''
+                    });
+                    foundValidRecord = true;
+                }
+            }
+
+            if (!foundValidRecord) {
+                alert('Berkas CSV bukan merupakan format ekspor SOP AP Builder Pro.');
+                return;
+            }
+
+            var directIds = [
+                'cfgPemda', 'cfgDinas', 'cfgPuskesmas', 'cfgKaPuskesmas', 'cfgNipKa',
+                'inpJudul', 'inpKodeDepan', 'inpNoSOP', 'inpKodeUnit', 'inpTahun',
+                'inpNomorSOPLengkap', 'inpTglBuat', 'inpTglRevisi', 'inpTglEfektif',
+                'inpPeringatan', 'inpKualifikasi', 'inpPeralatan', 'InpPencatatan'
+            ];
+
+            for (var i = 0; i < directIds.length; i++) {
+                var id = directIds[i];
+                if (metaMap[id] !== undefined) {
+                    var el = document.getElementById(id);
+                    if (el) el.value = metaMap[id];
+                }
+            }
+
+            isManualNomorSOP = (metaMap.isManualNomorSOP === '1');
+            if (metaMap.inpNomorSOPLengkap === undefined) {
+                syncNomorSOPFromParts(true);
+            }
+
+            if (metaMap.paperMode && PAPER_MODES[metaMap.paperMode]) {
+                currentPaperMode = metaMap.paperMode;
+                applyPaperModeStyles(currentPaperMode);
+                var pBtns = document.querySelectorAll('.paper-btn');
+                for (var pb = 0; pb < pBtns.length; pb++) {
+                    pBtns[pb].classList.toggle('active', pBtns[pb].getAttribute('data-mode') === currentPaperMode);
+                }
+            }
+
+            if (metaMap.fontSize && FONT_PRESETS[parseInt(metaMap.fontSize, 10)]) {
+                currentFontSize = parseInt(metaMap.fontSize, 10);
+                applyFontPreset(currentFontSize);
+                var fBtns = document.querySelectorAll('.font-btn');
+                for (var fb = 0; fb < fBtns.length; fb++) {
+                    fBtns[fb].classList.toggle('active', parseInt(fBtns[fb].getAttribute('data-font'), 10) === currentFontSize);
+                }
+            }
+
+            if (metaMap.offPageStyle && (metaMap.offPageStyle === 'none' || metaMap.offPageStyle === 'number' || metaMap.offPageStyle === 'letter')) {
+                currentOffPageStyle = metaMap.offPageStyle;
+                var oBtns = document.querySelectorAll('.offpage-btn');
+                for (var ob = 0; ob < oBtns.length; ob++) {
+                    oBtns[ob].classList.toggle('active', oBtns[ob].getAttribute('data-offpage') === currentOffPageStyle);
+                }
+            }
+
+            dasarHukumList = newDasar;
+            keterkaitanList = newKet;
+            pelaksanaList = newPel.length ? newPel : ['Pelaksana'];
+            stepsList = newSteps;
+
+            showHistoris = (metaMap.showHistoris === 'ya');
+            historisList = newHistoris.length ? newHistoris : [{ yangDiubah: '', isiPerubahan: '', tglBerlaku: '' }];
+
+            var radYa = document.getElementById('radHistorisYa');
+            var radTidak = document.getElementById('radHistorisTidak');
+            if (radYa && radTidak) {
+                radYa.checked = showHistoris;
+                radTidak.checked = !showHistoris;
+            }
+            var histWrap = document.getElementById('historisBuilderWrapper');
+            if (histWrap) {
+                histWrap.style.display = showHistoris ? 'block' : 'none';
+            }
+
+            renderTags();
+            renderStepsBuilder();
+            renderHistorisBuilder();
+            updatePreview();
+        } catch (err) {
+            alert('Gagal membaca berkas CSV: ' + err.message);
+        }
+    };
+    reader.readAsText(file, 'UTF-8');
+    event.target.value = '';
 }
 
 // ==========================================================================
@@ -298,43 +704,97 @@ function removePelaksana(i) {
 }
 
 // ==========================================================================
-// MANAJEMEN LANGKAH-LANGKAH SOP (DENGAN INPUT KETERANGAN MANUAL)
+// MANAJEMEN LEMBAR HISTORIS PERUBAHAN (RADIO YA / TIDAK)
 // ==========================================================================
 
-function enforceTerminatorShapes() {
-    if (stepsList.length > 0) {
-        stepsList[0].jenis = 'start';
-        stepsList[stepsList.length - 1].jenis = 'start';
-        for (var i = 1; i < stepsList.length - 1; i++) {
-            if (stepsList[i].jenis === 'start') {
-                stepsList[i].jenis = 'process';
-            }
-        }
+function toggleHistoris(isYes) {
+    showHistoris = !!isYes;
+    var wrap = document.getElementById('historisBuilderWrapper');
+    if (wrap) {
+        wrap.style.display = showHistoris ? 'block' : 'none';
     }
+    if (showHistoris && historisList.length === 0) {
+        historisList.push({ yangDiubah: '', isiPerubahan: '', tglBerlaku: '' });
+    }
+    renderHistorisBuilder();
+    updatePreview();
+}
+
+function addHistorisRow() {
+    historisList.push({ yangDiubah: '', isiPerubahan: '', tglBerlaku: '' });
+    renderHistorisBuilder();
+    updatePreview();
+}
+
+function removeHistorisRow(idx) {
+    if (historisList.length <= 1) {
+        historisList[0] = { yangDiubah: '', isiPerubahan: '', tglBerlaku: '' };
+    } else {
+        historisList.splice(idx, 1);
+    }
+    renderHistorisBuilder();
+    updatePreview();
+}
+
+function renderHistorisBuilder() {
+    var el = document.getElementById('historisBuilderContainer');
+    if (!el) return;
+
+    var html = '';
+    for (var i = 0; i < historisList.length; i++) {
+        var h = historisList[i];
+        html += '<div class="step-builder-item">';
+        html += '<div class="step-builder-header">';
+        html += '<span>Baris Historis #' + (i + 1) + '</span>';
+        html += '<button type="button" class="btn btn-sm btn-danger" title="Hapus baris" onclick="removeHistorisRow(' + i + ')"><i class="fa-solid fa-trash"></i></button>';
+        html += '</div>';
+        html += '<div class="form-group" style="margin-bottom:6px;"><label>Yang Diubah</label>' +
+            '<input type="text" value="' + escapeHtml(h.yangDiubah || '') + '" placeholder="Bagian / poin SOP yang diubah" oninput="historisList[' + i + '].yangDiubah=this.value; updatePreview()"></div>';
+        html += '<div class="form-group" style="margin-bottom:6px;"><label>Isi Perubahan</label>' +
+            '<textarea rows="2" placeholder="Uraian isi perubahan..." oninput="historisList[' + i + '].isiPerubahan=this.value; updatePreview()">' + escapeHtml(h.isiPerubahan || '') + '</textarea></div>';
+        html += '<div class="form-group" style="margin-bottom:2px;"><label>Tanggal Mulai Diberlakukan</label>' +
+            '<input type="date" value="' + escapeHtml(h.tglBerlaku || '') + '" oninput="historisList[' + i + '].tglBerlaku=this.value; updatePreview()"></div>';
+        html += '</div>';
+    }
+    el.innerHTML = html;
+}
+
+// ==========================================================================
+// MANAJEMEN LANGKAH-LANGKAH SOP
+// - Label "Keterangan"
+// - Langkah KOTAK punya input Langkah Berikutnya (nilai default langkah selanjutnya)
+// - Semua langkah bebas memilih Terminator (Mulai / Selesai-Berhenti)
+// ==========================================================================
+
+function setStepNextTarget(idx, val) {
+    var trimmed = String(val || '').trim();
+    var autoNext = (idx + 1 < stepsList.length) ? String(idx + 2) : '';
+    stepsList[idx].nextTarget = (trimmed === '' || trimmed === autoNext) ? '' : trimmed;
+    updatePreview();
 }
 
 function addStepRow() {
+    var defaultJenis = (stepsList.length === 0) ? 'start' : 'process';
     stepsList.push({
         kegiatan: "Uraian kegiatan baru...",
         pelaksana: pelaksanaList[0] || "Petugas",
-        jenis: "process",
+        jenis: defaultJenis,
         waktu: "5 Menit",
         kelengkapan: "Dokumen",
         output: "Hasil",
         keterangan: "",
+        nextTarget: "",
         q1: "",
         target1: "",
         q2: "",
         target2: ""
     });
-    enforceTerminatorShapes();
     renderStepsBuilder();
     updatePreview();
 }
 
 function removeStep(i) {
     stepsList.splice(i, 1);
-    enforceTerminatorShapes();
     renderStepsBuilder();
     updatePreview();
 }
@@ -345,7 +805,6 @@ function moveStep(i, delta) {
     var temp = stepsList[i];
     stepsList[i] = stepsList[target];
     stepsList[target] = temp;
-    enforceTerminatorShapes();
     renderStepsBuilder();
     updatePreview();
 }
@@ -359,7 +818,6 @@ function clearSteps() {
 }
 
 function renderStepsBuilder() {
-    enforceTerminatorShapes();
     var html = '';
     for (var i = 0; i < stepsList.length; i++) {
         var s = stepsList[i];
@@ -388,14 +846,13 @@ function renderStepsBuilder() {
         html += '<div class="form-row" style="margin-bottom:6px;">';
         html += '<div><label>Pelaksana</label><select onchange="stepsList[' + i + '].pelaksana=this.value; updatePreview()">' + options + '</select></div>';
 
-        if (i === 0 || i === stepsList.length - 1) {
-            html += '<div><label>Simbol</label><input type="text" value="Terminator (Otomatis)" disabled style="background:#f1f5f9; color:#64748b; font-size:11.5px;"></div>';
-        } else {
-            html += '<div><label>Simbol</label><select onchange="stepsList[' + i + '].jenis=this.value; renderStepsBuilder(); updatePreview()">';
-            html += '<option value="process" ' + (s.jenis === 'process' ? 'selected' : '') + '>Proses (Kotak)</option>';
-            html += '<option value="decision" ' + (s.jenis === 'decision' ? 'selected' : '') + '>Keputusan (Belah Ketupat)</option>';
-            html += '</select></div>';
-        }
+        // Semua langkah bebas memilih Terminator (Mulai / Selesai-Berhenti), Proses (Kotak), atau Keputusan
+        html += '<div><label>Simbol</label><select onchange="stepsList[' + i + '].jenis=this.value; renderStepsBuilder(); updatePreview()">';
+        html += '<option value="start" ' + (s.jenis === 'start' ? 'selected' : '') + '>Terminator - Mulai (Kapsul)</option>';
+        html += '<option value="process" ' + (s.jenis === 'process' ? 'selected' : '') + '>Proses (Kotak)</option>';
+        html += '<option value="decision" ' + (s.jenis === 'decision' ? 'selected' : '') + '>Keputusan (Belah Ketupat)</option>';
+        html += '<option value="end" ' + (s.jenis === 'end' ? 'selected' : '') + '>Terminator - Selesai / Berhenti (Kapsul)</option>';
+        html += '</select></div>';
         html += '</div>';
 
         html += '<div class="form-row-3" style="margin-bottom:6px;">';
@@ -404,19 +861,30 @@ function renderStepsBuilder() {
         html += '<div><label>Output</label><input type="text" value="' + escapeHtml(s.output || '') + '" oninput="stepsList[' + i + '].output=this.value; updatePreview()"></div>';
         html += '</div>';
 
-        // Input manual untuk kolom Keterangan
-        html += '<div class="form-group" style="margin-bottom:4px;"><label>Keterangan (Isian Manual)</label>' +
-            '<textarea rows="2" placeholder="Isi keterangan secara manual (opsional)..." oninput="stepsList[' + i + '].keterangan=this.value; updatePreview()">' + escapeHtml(s.keterangan || '') + '</textarea></div>';
+        // Label Keterangan
+        html += '<div class="form-group" style="margin-bottom:4px;"><label>Keterangan</label>' +
+            '<textarea rows="2" placeholder="Isi keterangan (opsional)..." oninput="stepsList[' + i + '].keterangan=this.value; updatePreview()">' + escapeHtml(s.keterangan || '') + '</textarea></div>';
+
+        // Input Langkah Berikutnya untuk langkah KOTAK (menampilkan angka default langkah selanjutnya)
+        if (s.jenis === 'process') {
+            var autoNext = (i + 1 < stepsList.length) ? String(i + 2) : '';
+            var displayNext = (s.nextTarget !== undefined && String(s.nextTarget).trim() !== '') ? String(s.nextTarget).trim() : autoNext;
+            html += '<div class="next-step-box">';
+            html += '<div class="form-group" style="margin-bottom:0;">';
+            html += '<label style="color:#166534;">Langkah Berikutnya (Default: Langkah ' + (autoNext || 'Akhir') + ')</label>';
+            html += '<input type="number" min="1" max="' + Math.max(1, stepsList.length) + '" value="' + escapeHtml(displayNext) + '" placeholder="Langkah berikutnya..." oninput="setStepNextTarget(' + i + ', this.value)">';
+            html += '</div></div>';
+        }
 
         if (s.jenis === 'decision') {
             html += '<div class="decision-box">';
             html += '<div style="font-size:0.72rem; font-weight:700; color:#1d4ed8; margin-bottom:5px;">Pengaturan Arah Panah Keputusan</div>';
             html += '<div class="form-row" style="margin-bottom:6px;">';
-            html += '<div><label>Label Panah 1</label><input type="text" value="' + escapeHtml(s.q1 || '') + '" oninput="stepsList[' + i + '].q1=this.value; updatePreview()" placeholder="Default: Ya"></div>';
+            html += '<div><label>Label Panah 1 (Pangkal)</label><input type="text" value="' + escapeHtml(s.q1 || '') + '" oninput="stepsList[' + i + '].q1=this.value; updatePreview()" placeholder="Default: Ya"></div>';
             html += '<div><label>Target No. Langkah 1</label><input type="number" min="1" max="' + stepsList.length + '" value="' + escapeHtml(s.target1 || '') + '" oninput="stepsList[' + i + '].target1=this.value; updatePreview()" placeholder="Default: ' + (i + 2) + '"></div>';
             html += '</div>';
             html += '<div class="form-row">';
-            html += '<div><label>Label Panah 2</label><input type="text" value="' + escapeHtml(s.q2 || '') + '" oninput="stepsList[' + i + '].q2=this.value; updatePreview()" placeholder="Default: Tidak"></div>';
+            html += '<div><label>Label Panah 2 (Ujung)</label><input type="text" value="' + escapeHtml(s.q2 || '') + '" oninput="stepsList[' + i + '].q2=this.value; updatePreview()" placeholder="Default: Tidak"></div>';
             html += '<div><label>Target No. Langkah 2</label><input type="number" min="1" max="' + stepsList.length + '" value="' + escapeHtml(s.target2 || '') + '" oninput="stepsList[' + i + '].target2=this.value; updatePreview()" placeholder="Default: ' + Math.max(1, i) + '"></div>';
             html += '</div>';
             html += '</div>';
@@ -428,12 +896,13 @@ function renderStepsBuilder() {
 }
 
 // ==========================================================================
-// PEMBENTUK HTML SIMBOL SVG, IDENTITAS SOP, COLGROUP, & BARIS TABEL
+// PEMBENTUK HTML SIMBOL SVG, IDENTITAS SOP, COLGROUP, BARIS, & HISTORIS
 // ==========================================================================
 
 function getFormData() {
-    var noSOP = document.getElementById('inpNoSOP').value.trim();
-    var tahun = document.getElementById('inpTahun').value.trim();
+    var nomorFinal = (document.getElementById('inpNomorSOPLengkap').value || '').trim();
+    if (!nomorFinal) nomorFinal = assembleNomorSOP();
+
     return {
         pemda: document.getElementById('cfgPemda').value,
         dinas: document.getElementById('cfgDinas').value,
@@ -441,7 +910,7 @@ function getFormData() {
         kaPuskesmas: document.getElementById('cfgKaPuskesmas').value,
         nipKa: document.getElementById('cfgNipKa').value,
         judul: document.getElementById('inpJudul').value,
-        formatNoSOP: '400.7/' + noSOP + '/SOP/430.9.3.15/' + tahun,
+        formatNoSOP: nomorFinal,
         tglBuat: formatTanggalIndo(document.getElementById('inpTglBuat').value),
         tglRevisi: formatTanggalIndo(document.getElementById('inpTglRevisi').value),
         tglEfektif: formatTanggalIndo(document.getElementById('inpTglEfektif').value),
@@ -491,8 +960,8 @@ function buildColgroupHtml() {
 }
 
 function buildShapeSvg(jenis, shapeId) {
-    if (jenis === 'start') {
-        return '<svg class="flow-svg" id="' + shapeId + '" data-shape="start" width="34" height="17" viewBox="0 0 34 17">' +
+    if (jenis === 'start' || jenis === 'end') {
+        return '<svg class="flow-svg" id="' + shapeId + '" data-shape="' + jenis + '" width="34" height="17" viewBox="0 0 34 17">' +
             '<rect x="1" y="1" width="32" height="15" rx="7.5" ry="7.5" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>' +
             '</svg>';
     }
@@ -506,14 +975,16 @@ function buildShapeSvg(jenis, shapeId) {
         '</svg>';
 }
 
-function buildOffPageSvg(letter, shapeId) {
+function buildOffPageSvg(symbolText, shapeId) {
+    var innerText = symbolText
+        ? '<text x="11" y="11.5" text-anchor="middle" font-size="9" font-weight="bold" font-family="Arial" fill="#000000">' + escapeHtml(symbolText) + '</text>'
+        : '';
     return '<svg class="flow-svg" id="' + shapeId + '" data-shape="offpage" width="22" height="21" viewBox="0 0 22 21">' +
         '<polygon points="1,1 21,1 21,12 11,20 1,12" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>' +
-        '<text x="11" y="11.5" text-anchor="middle" font-size="9" font-weight="bold" font-family="Arial" fill="#000000">' + escapeHtml(letter) + '</text>' +
+        innerText +
         '</svg>';
 }
 
-// Matriks Identitas SOP sesuai Lampiran PermenPANRB No. 35 Tahun 2012
 function buildHeaderPageOne(data) {
     var logoSrc = customLogoDataUrl || 'Lambang_Bondowoso.jpg';
     var htmlDasar = dasarHukumList.map(function (d) { return '<li>' + escapeHtml(d) + '</li>'; }).join('');
@@ -604,7 +1075,6 @@ function buildStepRowHtml(globalIdx, sItem, assignIds) {
         }
     }
 
-    // Kolom Keterangan 100% manual (tidak ada isian otomatis dari belah ketupat)
     var ketText = (sItem.keterangan && sItem.keterangan.trim() !== '') ? escapeHtml(sItem.keterangan.trim()) : '';
 
     return '<tr class="step-row">' +
@@ -618,7 +1088,7 @@ function buildStepRowHtml(globalIdx, sItem, assignIds) {
     '</tr>';
 }
 
-function buildConnectorRowHtml(pelaksanaName, letter, shapeId) {
+function buildConnectorRowHtml(pelaksanaName, symbolText, shapeId) {
     var activeActors = pelaksanaList.length ? pelaksanaList : ['Pelaksana'];
     var targetIdx = activeActors.indexOf(pelaksanaName);
     if (targetIdx === -1) targetIdx = 0;
@@ -626,7 +1096,7 @@ function buildConnectorRowHtml(pelaksanaName, letter, shapeId) {
     var cells = '';
     for (var pc = 0; pc < activeActors.length; pc++) {
         if (pc === targetIdx) {
-            cells += '<td class="flow-cell">' + buildOffPageSvg(letter, shapeId) + '</td>';
+            cells += '<td class="flow-cell">' + buildOffPageSvg(symbolText, shapeId) + '</td>';
         } else {
             cells += '<td class="flow-cell"></td>';
         }
@@ -637,6 +1107,42 @@ function buildConnectorRowHtml(pelaksanaName, letter, shapeId) {
         cells +
         '<td></td><td></td><td></td><td></td>' +
     '</tr>';
+}
+
+function buildHistorisTableHtml(isStandalone) {
+    var rows = historisList.length ? historisList : [{ yangDiubah: '', isiPerubahan: '', tglBerlaku: '' }];
+    var bodyHtml = '';
+    for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var tglDisplay = r.tglBerlaku ? formatTanggalIndo(r.tglBerlaku) : '';
+        bodyHtml += '<tr>' +
+            '<td class="col-no">' + (i + 1) + '</td>' +
+            '<td>' + escapeHtml(r.yangDiubah || '') + '</td>' +
+            '<td>' + escapeHtml(r.isiPerubahan || '') + '</td>' +
+            '<td style="text-align:center;">' + tglDisplay + '</td>' +
+        '</tr>';
+    }
+
+    return '<div class="historis-section' + (isStandalone ? ' standalone' : '') + '">' +
+        '<div class="historis-title">REKAMAN HISTORIS PERUBAHAN</div>' +
+        '<table class="historis-table">' +
+            '<colgroup>' +
+                '<col style="width: 6%">' +
+                '<col style="width: 28%">' +
+                '<col style="width: 44%">' +
+                '<col style="width: 22%">' +
+            '</colgroup>' +
+            '<thead>' +
+                '<tr>' +
+                    '<th>No</th>' +
+                    '<th>Yang Diubah</th>' +
+                    '<th>Isi Perubahan</th>' +
+                    '<th>Tanggal Mulai Diberlakukan</th>' +
+                '</tr>' +
+            '</thead>' +
+            '<tbody>' + bodyHtml + '</tbody>' +
+        '</table>' +
+    '</div>';
 }
 
 // ==========================================================================
@@ -680,11 +1186,11 @@ function computeDynamicPageRanges(container, data) {
 
         if (pageIdx > 0) {
             var prevPelaksana = stepsList[cursor - 1] ? stepsList[cursor - 1].pelaksana : pelaksanaList[0];
-            tbody.insertAdjacentHTML('beforeend', buildConnectorRowHtml(prevPelaksana, 'A', 'tmp-in-' + pageIdx));
+            tbody.insertAdjacentHTML('beforeend', buildConnectorRowHtml(prevPelaksana, getConnectorSymbolText(pageIdx - 1), 'tmp-in-' + pageIdx));
         }
 
         var testOutRow = document.createElement('tbody');
-        testOutRow.innerHTML = buildConnectorRowHtml(pelaksanaList[0] || 'Pelaksana', 'A', 'tmp-measure-out');
+        testOutRow.innerHTML = buildConnectorRowHtml(pelaksanaList[0] || 'Pelaksana', getConnectorSymbolText(pageIdx), 'tmp-measure-out');
         var probeTr = testOutRow.firstElementChild;
         tbody.appendChild(probeTr);
         var offPageRowHeight = probeTr.offsetHeight || 29;
@@ -731,12 +1237,6 @@ function computeDynamicPageRanges(container, data) {
     return ranges;
 }
 
-function getConnectorLetter(breakIndex) {
-    var letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    return letters[breakIndex % letters.length];
-}
-
-// Menutup penuh tinggi tabel hingga batas margin bawah pada setiap halaman penuh (bukan halaman akhir)
 function balanceFullPageTableHeight(pageDiv) {
     var maxBodyHeight = getPageMaxContentHeight(pageDiv);
     var pageBody = pageDiv.querySelector('.page-body');
@@ -764,7 +1264,6 @@ function balanceFullPageTableHeight(pageDiv) {
             }
         }
 
-        // Pass ke-2 koreksi presisi 1 px akibat border-collapse
         var residual = Math.floor(maxBodyHeight - pageBody.offsetHeight);
         if (residual !== 0) {
             var lastRow = stepRows[stepRows.length - 1];
@@ -779,44 +1278,38 @@ function balanceFullPageTableHeight(pageDiv) {
 }
 
 // ==========================================================================
-// RENDER PREVIEW MULTI-HALAMAN (TANPA FOOTER & TANPA BANNER LANJUTAN)
+// RENDER PREVIEW MULTI-HALAMAN + LEMBAR HISTORIS OTOMATIS
 // ==========================================================================
 
 function updatePreview() {
-    enforceTerminatorShapes();
     var data = getFormData();
     var container = document.getElementById('previewAreaContainer');
     container.innerHTML = '';
 
     var pageRanges = computeDynamicPageRanges(container, data);
-    totalPages = pageRanges.length;
+    var flowPagesCount = pageRanges.length;
 
-    var badgeEl = document.getElementById('pageSummaryBadge');
-    if (badgeEl) {
-        badgeEl.innerHTML = '<i class="fa-solid fa-layer-group"></i> ' + totalPages +
-            ' Hal. (' + PAPER_MODES[currentPaperMode].label + ' • Arial ' + currentFontSize + ' pt)';
-    }
-
-    for (var pageIdx = 0; pageIdx < pageRanges.length; pageIdx++) {
+    for (var pageIdx = 0; pageIdx < flowPagesCount; pageIdx++) {
         var range = pageRanges[pageIdx];
         var startIdx = range.start;
         var endIdx = startIdx + range.count;
-        var isFullPage = (pageIdx < totalPages - 1);
+        var isFullFlowPage = (pageIdx < flowPagesCount - 1);
 
         var pageDiv = document.createElement('div');
-        pageDiv.className = 'a4-page' + (isFullPage ? ' page-full' : ' page-last');
+        pageDiv.className = 'a4-page' + (isFullFlowPage ? ' page-full' : ' page-last');
         pageDiv.setAttribute('data-page-idx', pageIdx);
         pageDiv.setAttribute('data-start-idx', startIdx);
         pageDiv.setAttribute('data-end-idx', endIdx);
+        pageDiv.setAttribute('data-has-flow', '1');
 
         var headerHtml = (pageIdx === 0) ? buildHeaderPageOne(data) : '';
         var rowsHtml = '';
 
         // Off-page connector MASUK di bagian atas halaman lanjutan (Halaman 2+)
         if (pageIdx > 0 && startIdx > 0) {
-            var incomingLetter = getConnectorLetter(pageIdx - 1);
+            var incomingSym = getConnectorSymbolText(pageIdx - 1);
             var prevStepPelaksana = stepsList[startIdx - 1].pelaksana;
-            rowsHtml += buildConnectorRowHtml(prevStepPelaksana, incomingLetter, 'offpage-in-' + pageIdx);
+            rowsHtml += buildConnectorRowHtml(prevStepPelaksana, incomingSym, 'offpage-in-' + pageIdx);
         }
 
         // Baris langkah-langkah utama
@@ -825,10 +1318,10 @@ function updatePreview() {
         }
 
         // Off-page connector KELUAR di bagian bawah halaman penuh
-        if (isFullPage && endIdx > startIdx) {
-            var outgoingLetter = getConnectorLetter(pageIdx);
+        if (isFullFlowPage && endIdx > startIdx) {
+            var outgoingSym = getConnectorSymbolText(pageIdx);
             var lastStepPelaksana = stepsList[endIdx - 1].pelaksana;
-            rowsHtml += buildConnectorRowHtml(lastStepPelaksana, outgoingLetter, 'offpage-out-' + pageIdx);
+            rowsHtml += buildConnectorRowHtml(lastStepPelaksana, outgoingSym, 'offpage-out-' + pageIdx);
         }
 
         pageDiv.innerHTML =
@@ -842,16 +1335,49 @@ function updatePreview() {
 
         container.appendChild(pageDiv);
 
-        if (isFullPage) {
+        if (isFullFlowPage) {
             balanceFullPageTableHeight(pageDiv);
         }
+    }
+
+    // Sisipkan Tabel Lembar Historis jika dipilih "Ya"
+    totalPages = flowPagesCount;
+    if (showHistoris) {
+        var lastFlowPage = container.lastElementChild;
+        if (lastFlowPage) {
+            var lastBody = lastFlowPage.querySelector('.page-body');
+            var maxH = getPageMaxContentHeight(lastFlowPage);
+            lastBody.insertAdjacentHTML('beforeend', buildHistorisTableHtml(false));
+
+            if (lastBody.offsetHeight > maxH) {
+                var appended = lastBody.querySelector('.historis-section');
+                if (appended) appended.remove();
+
+                var histPage = document.createElement('div');
+                histPage.className = 'a4-page page-last';
+                histPage.setAttribute('data-page-idx', flowPagesCount);
+                histPage.setAttribute('data-has-flow', '0');
+                histPage.innerHTML = '<div class="page-body">' + buildHistorisTableHtml(true) + '</div>';
+                container.appendChild(histPage);
+                totalPages = flowPagesCount + 1;
+            }
+        }
+    }
+
+    var badgeEl = document.getElementById('pageSummaryBadge');
+    if (badgeEl) {
+        badgeEl.innerHTML = '<i class="fa-solid fa-layer-group"></i> ' + totalPages +
+            ' Hal. (' + PAPER_MODES[currentPaperMode].label + ' • Arial ' + currentFontSize + ' pt)';
     }
 
     requestAnimationFrame(drawConnectors);
 }
 
 // ==========================================================================
-// MESIN PANAH SVG ORTHOGONAL PRESISI (VIEWBOX DINAMIS ANTI-GESER)
+// MESIN PANAH SVG ANTI-TUMPANG-TINDIH (NON-CROSSING PORTS + LANE RESERVATION)
+// - Cabang 1 (Ya): Label di PANGKAL panah
+// - Cabang 2 (Tidak): Port terpisah non-crossing & Label di UJUNG panah
+// - Seluruh segmen garis vertikal & horizontal didaftarkan anti-tumpuk
 // ==========================================================================
 
 function drawConnectors() {
@@ -860,7 +1386,7 @@ function drawConnectors() {
         oldSvgs[o].remove();
     }
 
-    var pages = document.querySelectorAll('.a4-page');
+    var pages = document.querySelectorAll('.a4-page[data-has-flow="1"]');
     var svgNS = 'http://www.w3.org/2000/svg';
 
     for (var p = 0; p < pages.length; p++) {
@@ -893,40 +1419,233 @@ function drawConnectors() {
         defs.appendChild(marker);
         svg.appendChild(defs);
 
-        var loopCount = 0;
-        var skipCount = 0;
+        var usedVerticalLanes = [];
+        var usedHorizontalLanes = [];
+        var placedLabelBoxes = [];
+        var allShapeBoxes = [];
+        var usedEntryCounts = {};
 
         function getBox(el) {
             var r = el.getBoundingClientRect();
             var td = el.closest('td');
             var tdRect = td ? td.getBoundingClientRect() : r;
             return {
+                id: el.id || '',
                 left: r.left - pageRect.left,
                 right: r.right - pageRect.left,
                 top: r.top - pageRect.top,
                 bottom: r.bottom - pageRect.top,
                 cx: r.left + r.width / 2 - pageRect.left,
                 cy: r.top + r.height / 2 - pageRect.top,
+                w: r.width,
+                h: r.height,
                 tdLeft: tdRect.left - pageRect.left,
-                tdRight: tdRect.right - pageRect.left
+                tdRight: tdRect.right - pageRect.left,
+                tdTop: tdRect.top - pageRect.top,
+                tdBottom: tdRect.bottom - pageRect.top
             };
         }
 
-        function addLabel(textStr, x, y, anchor) {
-            if (!textStr) return;
+        var pageShapes = pageDiv.querySelectorAll('.flow-svg');
+        for (var ps = 0; ps < pageShapes.length; ps++) {
+            var sb = getBox(pageShapes[ps]);
+            allShapeBoxes.push({
+                left: sb.left - 3,
+                right: sb.right + 3,
+                top: sb.top - 3,
+                bottom: sb.bottom + 3
+            });
+        }
+
+        function intervalsOverlap(a1, a2, b1, b2, pad) {
+            var minA = Math.min(a1, a2) - pad;
+            var maxA = Math.max(a1, a2) + pad;
+            var minB = Math.min(b1, b2);
+            var maxB = Math.max(b1, b2);
+            return maxA >= minB && maxB >= minA;
+        }
+
+        function allocateVerticalX(preferredX, y1, y2, stepDir) {
+            var x = preferredX;
+            var dir = stepDir >= 0 ? 1 : -1;
+            for (var attempt = 0; attempt < 20; attempt++) {
+                var clash = false;
+                for (var u = 0; u < usedVerticalLanes.length; u++) {
+                    var lane = usedVerticalLanes[u];
+                    if (Math.abs(lane.x - x) < 6.5 && intervalsOverlap(y1, y2, lane.y1, lane.y2, 4)) {
+                        clash = true;
+                        break;
+                    }
+                }
+                if (!clash) break;
+                x += dir * 7;
+                if (x < 8 || x > pageRect.width - 8) {
+                    dir = -dir;
+                    x = preferredX + dir * 7 * (attempt + 1);
+                }
+            }
+            return x;
+        }
+
+        function allocateHorizontalY(preferredY, x1, x2, stepDir) {
+            var y = preferredY;
+            var dir = stepDir >= 0 ? 1 : -1;
+            for (var attempt = 0; attempt < 14; attempt++) {
+                var clash = false;
+                for (var u = 0; u < usedHorizontalLanes.length; u++) {
+                    var lane = usedHorizontalLanes[u];
+                    if (Math.abs(lane.y - y) < 6 && intervalsOverlap(x1, x2, lane.x1, lane.x2, 4)) {
+                        clash = true;
+                        break;
+                    }
+                }
+                if (!clash) break;
+                y += dir * 6;
+            }
+            return y;
+        }
+
+        function registerPolylineLanes(pts) {
+            for (var i = 0; i < pts.length - 1; i++) {
+                var p1 = pts[i];
+                var p2 = pts[i + 1];
+                if (Math.abs(p1.x - p2.x) < 1.2 && Math.abs(p1.y - p2.y) > 2) {
+                    usedVerticalLanes.push({ x: p1.x, y1: Math.min(p1.y, p2.y), y2: Math.max(p1.y, p2.y) });
+                } else if (Math.abs(p1.y - p2.y) < 1.2 && Math.abs(p1.x - p2.x) > 2) {
+                    usedHorizontalLanes.push({ y: p1.y, x1: Math.min(p1.x, p2.x), x2: Math.max(p1.x, p2.x) });
+                }
+            }
+        }
+
+        function boxesOverlap(a, b) {
+            return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+        }
+
+        function computeLabelBox(textStr, x, y, anchor) {
+            var estW = Math.max(14, textStr.length * 4.9 + 5);
+            var estH = 10.5;
+            var left = x;
+            if (anchor === 'end') left = x - estW;
+            else if (anchor === 'middle') left = x - estW / 2;
+            return {
+                left: left,
+                right: left + estW,
+                top: y - estH + 2,
+                bottom: y + 2
+            };
+        }
+
+        function placeSmartLabel(textStr, pts, preferEnd) {
+            if (!textStr || pts.length < 2) return;
+
+            // Kandidat di PANGKAL panah
+            var s0 = pts[0], s1 = pts[1];
+            var startCands = [];
+            if (Math.abs(s0.x - s1.x) < 1.5) {
+                var sy = s0.y + Math.min(13, Math.max(9, Math.abs(s1.y - s0.y) * 0.42)) * (s1.y >= s0.y ? 1 : -1);
+                startCands.push({ x: s0.x + 5, y: sy, anchor: 'start' });
+                startCands.push({ x: s0.x - 5, y: sy, anchor: 'end' });
+            } else {
+                var goR = s1.x >= s0.x;
+                startCands.push({ x: s0.x + (goR ? 5 : -5), y: s0.y - 4, anchor: goR ? 'start' : 'end' });
+                startCands.push({ x: s0.x + (goR ? 5 : -5), y: s0.y + 11, anchor: goR ? 'start' : 'end' });
+            }
+
+            // Kandidat di UJUNG panah (tepat sebelum mata panah)
+            var e0 = pts[pts.length - 2], e1 = pts[pts.length - 1];
+            var endCands = [];
+            if (Math.abs(e0.x - e1.x) < 1.5) {
+                var ey = e1.y - (e1.y >= e0.y ? 7 : -12);
+                endCands.push({ x: e1.x + 5, y: ey, anchor: 'start' });
+                endCands.push({ x: e1.x - 5, y: ey, anchor: 'end' });
+            } else {
+                var enterFromRight = e0.x > e1.x;
+                var ex = enterFromRight ? (e1.x + 7) : (e1.x - 7);
+                endCands.push({ x: ex, y: e1.y - 4, anchor: enterFromRight ? 'start' : 'end' });
+                endCands.push({ x: ex, y: e1.y + 11, anchor: enterFromRight ? 'start' : 'end' });
+            }
+
+            // Kandidat cadangan di segmen tengah
+            var midCands = [];
+            if (pts.length >= 3) {
+                var m0 = pts[1], m1 = pts[2];
+                var mx = (m0.x + m1.x) / 2;
+                var my = (m0.y + m1.y) / 2;
+                if (Math.abs(m0.x - m1.x) < 1.5) {
+                    midCands.push({ x: mx + 5, y: my, anchor: 'start' });
+                    midCands.push({ x: mx - 5, y: my, anchor: 'end' });
+                } else {
+                    midCands.push({ x: mx, y: my - 4, anchor: 'middle' });
+                    midCands.push({ x: mx, y: my + 11, anchor: 'middle' });
+                }
+            }
+
+            var candidates = preferEnd
+                ? endCands.concat(midCands, startCands)
+                : startCands.concat(midCands, endCands);
+
+            var best = candidates[0];
+            var bestScore = 999999;
+
+            for (var c = 0; c < candidates.length; c++) {
+                var cand = { x: candidates[c].x, y: candidates[c].y, anchor: candidates[c].anchor };
+                var box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
+
+                if (box.left < 6) {
+                    cand.x += (6 - box.left);
+                    box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
+                }
+                if (box.right > pageRect.width - 6) {
+                    cand.x -= (box.right - (pageRect.width - 6));
+                    box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
+                }
+
+                var score = c * 0.1;
+                for (var lb = 0; lb < placedLabelBoxes.length; lb++) {
+                    if (boxesOverlap(box, placedLabelBoxes[lb])) score += 120;
+                }
+                for (var sbIdx = 0; sbIdx < allShapeBoxes.length; sbIdx++) {
+                    if (boxesOverlap(box, allShapeBoxes[sbIdx])) score += 60;
+                }
+
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = cand;
+                    best._box = box;
+                }
+                if (score < 1) break;
+            }
+
+            var finalBox = best._box || computeLabelBox(textStr, best.x, best.y, best.anchor);
+            placedLabelBoxes.push({
+                left: finalBox.left - 3,
+                right: finalBox.right + 3,
+                top: finalBox.top - 2,
+                bottom: finalBox.bottom + 2
+            });
+
             var txt = document.createElementNS(svgNS, 'text');
             txt.textContent = textStr;
-            txt.setAttribute('x', x.toFixed(1));
-            txt.setAttribute('y', y.toFixed(1));
-            txt.setAttribute('text-anchor', anchor || 'start');
-            txt.setAttribute('font-size', '8pt');
+            txt.setAttribute('x', best.x.toFixed(1));
+            txt.setAttribute('y', best.y.toFixed(1));
+            txt.setAttribute('text-anchor', best.anchor || 'start');
+            txt.setAttribute('font-size', '7.8pt');
             txt.setAttribute('font-family', 'Arial, Helvetica, sans-serif');
             txt.setAttribute('font-weight', 'bold');
             txt.setAttribute('fill', '#000000');
             txt.setAttribute('stroke', '#ffffff');
-            txt.setAttribute('stroke-width', '3');
+            txt.setAttribute('stroke-width', '3.4');
             txt.setAttribute('paint-order', 'stroke');
             svg.appendChild(txt);
+        }
+
+        function claimEntryOffset(nodeId, side) {
+            var key = nodeId + ':' + side;
+            var count = usedEntryCounts[key] || 0;
+            usedEntryCounts[key] = count + 1;
+            if (count === 0) return 0;
+            var mag = Math.min(5, Math.ceil(count / 2) * 3.5);
+            return (count % 2 === 1 ? 1 : -1) * mag;
         }
 
         function connectElements(el1, el2, opts) {
@@ -939,93 +1658,170 @@ function drawConnectors() {
             var isBackward = b2.cy <= b1.cy;
             var isAdjacent = !!opts.isAdjacent;
             var labelText = opts.label || '';
+            var preferEndLabel = !!opts.preferEndLabel;
+            var forceExitPort = opts.exitPort || '';
 
-            var dAttr = '';
-            var lblX = b1.cx + 5;
-            var lblY = b1.bottom + 11;
-            var lblAnchor = 'start';
+            var pts = [];
 
             if (!isBackward) {
-                if (sameCol && isAdjacent) {
-                    dAttr = 'M ' + b1.cx + ' ' + b1.bottom + ' L ' + b2.cx + ' ' + (b2.top - 1);
-                    lblX = b1.cx + 5;
-                    lblY = b1.bottom + Math.min(13, Math.max(9, (b2.top - b1.bottom) / 2 + 3));
-                    lblAnchor = 'start';
-                } else if (!sameCol && isAdjacent) {
-                    if (b2.cx > b1.cx) {
-                        dAttr = 'M ' + b1.right + ' ' + b1.cy + ' L ' + b2.cx + ' ' + b1.cy + ' L ' + b2.cx + ' ' + (b2.top - 1);
-                        lblX = b1.right + 4;
-                        lblY = b1.cy - 4;
-                        lblAnchor = 'start';
+                // ALUR KE BAWAH
+                if (sameCol && isAdjacent && (!forceExitPort || forceExitPort === 'bottom')) {
+                    pts = [
+                        { x: b1.cx, y: b1.bottom },
+                        { x: b2.cx, y: b2.top - 1 }
+                    ];
+                } else if (!sameCol && isAdjacent && forceExitPort === 'bottom') {
+                    var gapMidY = allocateHorizontalY((b1.bottom + b2.top) / 2, b1.cx, b2.cx, 1);
+                    var targetX = b2.cx + claimEntryOffset(b2.id, 'top');
+                    pts = [
+                        { x: b1.cx, y: b1.bottom },
+                        { x: b1.cx, y: gapMidY },
+                        { x: targetX, y: gapMidY },
+                        { x: targetX, y: b2.top - 1 }
+                    ];
+                } else if (!sameCol && isAdjacent && (forceExitPort === 'right' || forceExitPort === 'left' || !forceExitPort)) {
+                    var goRight = (forceExitPort === 'right') || (!forceExitPort && b2.cx > b1.cx);
+                    var startX = goRight ? b1.right : b1.left;
+                    var enterX = b2.cx + claimEntryOffset(b2.id, 'top');
+
+                    if ((goRight && enterX < startX + 4) || (!goRight && enterX > startX - 4)) {
+                        var turnX = allocateVerticalX(goRight ? b1.right + 11 : b1.left - 11, b1.cy, b2.top, goRight ? 1 : -1);
+                        var midTurnY = allocateHorizontalY((b1.bottom + b2.top) / 2, turnX, enterX, 1);
+                        pts = [
+                            { x: startX, y: b1.cy },
+                            { x: turnX, y: b1.cy },
+                            { x: turnX, y: midTurnY },
+                            { x: enterX, y: midTurnY },
+                            { x: enterX, y: b2.top - 1 }
+                        ];
                     } else {
-                        dAttr = 'M ' + b1.left + ' ' + b1.cy + ' L ' + b2.cx + ' ' + b1.cy + ' L ' + b2.cx + ' ' + (b2.top - 1);
-                        lblX = b1.left - 4;
-                        lblY = b1.cy - 4;
-                        lblAnchor = 'end';
+                        var exitY = allocateHorizontalY(b1.cy, startX, enterX, 1);
+                        if (Math.abs(exitY - b1.cy) < 0.8) {
+                            pts = [
+                                { x: startX, y: b1.cy },
+                                { x: enterX, y: b1.cy },
+                                { x: enterX, y: b2.top - 1 }
+                            ];
+                        } else {
+                            var stubX = goRight ? (startX + 6) : (startX - 6);
+                            pts = [
+                                { x: startX, y: b1.cy },
+                                { x: stubX, y: b1.cy },
+                                { x: stubX, y: exitY },
+                                { x: enterX, y: exitY },
+                                { x: enterX, y: b2.top - 1 }
+                            ];
+                        }
                     }
                 } else if (sameCol && !isAdjacent) {
-                    var skipOffset = 10 + (skipCount * 4);
-                    skipCount++;
-                    var leftCorridor = Math.max(b1.tdLeft + 3, b1.left - skipOffset);
-                    dAttr = 'M ' + b1.left + ' ' + b1.cy +
-                        ' L ' + leftCorridor + ' ' + b1.cy +
-                        ' L ' + leftCorridor + ' ' + b2.cy +
-                        ' L ' + (b2.left - 1) + ' ' + b2.cy;
-                    lblX = b1.left - 4;
-                    lblY = b1.cy - 4;
-                    lblAnchor = 'end';
-                } else {
-                    if (b2.cx > b1.cx) {
-                        var corridorR = Math.min(b2.left - 7, b2.tdLeft + 5);
-                        dAttr = 'M ' + b1.right + ' ' + b1.cy +
-                            ' L ' + corridorR + ' ' + b1.cy +
-                            ' L ' + corridorR + ' ' + b2.cy +
-                            ' L ' + (b2.left - 1) + ' ' + b2.cy;
-                        lblX = b1.right + 4;
-                        lblY = b1.cy - 4;
-                        lblAnchor = 'start';
+                    var useRight = (forceExitPort === 'right');
+                    if (useRight) {
+                        var prefRX = Math.min(b1.tdRight - 4, b1.right + 11);
+                        if (prefRX <= b1.right + 4) prefRX = b1.right + 10;
+                        var rx = allocateVerticalX(prefRX, b1.cy, b2.cy, 1);
+                        var eyR = b2.cy + claimEntryOffset(b2.id, 'right');
+                        pts = [
+                            { x: b1.right, y: b1.cy },
+                            { x: rx, y: b1.cy },
+                            { x: rx, y: eyR },
+                            { x: b2.right + 1, y: eyR }
+                        ];
                     } else {
-                        var corridorL = Math.max(b2.right + 7, b2.tdRight - 5);
-                        dAttr = 'M ' + b1.left + ' ' + b1.cy +
-                            ' L ' + corridorL + ' ' + b1.cy +
-                            ' L ' + corridorL + ' ' + b2.cy +
-                            ' L ' + (b2.right + 1) + ' ' + b2.cy;
-                        lblX = b1.left - 4;
-                        lblY = b1.cy - 4;
-                        lblAnchor = 'end';
+                        var prefLX = Math.max(b1.tdLeft + 4, b1.left - 11);
+                        if (prefLX >= b1.left - 4) prefLX = b1.left - 10;
+                        var lx = allocateVerticalX(prefLX, b1.cy, b2.cy, -1);
+                        var eyL = b2.cy + claimEntryOffset(b2.id, 'left');
+                        pts = [
+                            { x: b1.left, y: b1.cy },
+                            { x: lx, y: b1.cy },
+                            { x: lx, y: eyL },
+                            { x: b2.left - 1, y: eyL }
+                        ];
+                    }
+                } else {
+                    var toRight = b2.cx > b1.cx;
+                    if (forceExitPort === 'bottom') {
+                        var dropY = allocateHorizontalY(b1.bottom + 8, b1.cx, b2.cx, 1);
+                        var prefCorr = toRight ? Math.min(b2.left - 9, b2.tdLeft + 6) : Math.max(b2.right + 9, b2.tdRight - 6);
+                        var cxLane = allocateVerticalX(prefCorr, dropY, b2.cy, toRight ? -1 : 1);
+                        var tSideB = toRight ? 'left' : 'right';
+                        var ey = b2.cy + claimEntryOffset(b2.id, tSideB);
+                        pts = [
+                            { x: b1.cx, y: b1.bottom },
+                            { x: b1.cx, y: dropY },
+                            { x: cxLane, y: dropY },
+                            { x: cxLane, y: ey },
+                            { x: toRight ? (b2.left - 1) : (b2.right + 1), y: ey }
+                        ];
+                    } else {
+                        var exitSideR = (forceExitPort === 'right') || (!forceExitPort && toRight);
+                        var sX = exitSideR ? b1.right : b1.left;
+                        var prefLane = toRight
+                            ? Math.min(b2.left - 9, b2.tdLeft + 6)
+                            : Math.max(b2.right + 9, b2.tdRight - 6);
+                        var vLane = allocateVerticalX(prefLane, b1.cy, b2.cy, toRight ? -1 : 1);
+                        var tSide = toRight ? 'left' : 'right';
+                        var tY = b2.cy + claimEntryOffset(b2.id, tSide);
+                        pts = [
+                            { x: sX, y: b1.cy },
+                            { x: vLane, y: b1.cy },
+                            { x: vLane, y: tY },
+                            { x: toRight ? (b2.left - 1) : (b2.right + 1), y: tY }
+                        ];
                     }
                 }
             } else {
-                var stagger = loopCount * 4;
-                loopCount++;
-
-                if (sameCol || b2.cx < b1.cx) {
+                // ALUR BALIK KE ATAS (FEEDBACK / "TIDAK")
+                var useLeftBack = (forceExitPort === 'left') || (!forceExitPort && b2.cx < b1.cx - 3);
+                if (useLeftBack) {
+                    var minLeft = Math.min(b1.left, b2.left);
+                    var prefBackL = Math.max(Math.min(b1.tdLeft, b2.tdLeft) + 4, minLeft - 11);
+                    if (prefBackL >= minLeft - 4) prefBackL = minLeft - 10;
+                    var backLX = allocateVerticalX(prefBackL, b2.cy, b1.cy, -1);
+                    var enterLY = b2.cy + claimEntryOffset(b2.id, 'left');
+                    pts = [
+                        { x: b1.left, y: b1.cy },
+                        { x: backLX, y: b1.cy },
+                        { x: backLX, y: enterLY },
+                        { x: b2.left - 1, y: enterLY }
+                    ];
+                } else if (sameCol || b2.cx <= b1.cx + 3) {
                     var maxRight = Math.max(b1.right, b2.right);
-                    var maxTdRight = Math.max(b1.tdRight, b2.tdRight);
-                    var backX = Math.min(maxTdRight - 3, maxRight + 10 + stagger);
-                    if (backX <= maxRight + 4) backX = maxRight + 8 + stagger;
-
-                    dAttr = 'M ' + b1.right + ' ' + b1.cy +
-                        ' L ' + backX + ' ' + b1.cy +
-                        ' L ' + backX + ' ' + b2.cy +
-                        ' L ' + (b2.right + 1) + ' ' + b2.cy;
-                    lblX = b1.right + 3;
-                    lblY = b1.cy - 4;
-                    lblAnchor = 'start';
+                    var prefBackR = Math.min(Math.max(b1.tdRight, b2.tdRight) - 4, maxRight + 11);
+                    if (prefBackR <= maxRight + 4) prefBackR = maxRight + 10;
+                    var backRX = allocateVerticalX(prefBackR, b2.cy, b1.cy, 1);
+                    var enterRY = b2.cy + claimEntryOffset(b2.id, 'right');
+                    pts = [
+                        { x: b1.right, y: b1.cy },
+                        { x: backRX, y: b1.cy },
+                        { x: backRX, y: enterRY },
+                        { x: b2.right + 1, y: enterRY }
+                    ];
                 } else {
-                    var upCorridor = Math.min(b2.left - 7, b2.tdLeft + 5 + stagger);
-                    dAttr = 'M ' + b1.right + ' ' + b1.cy +
-                        ' L ' + upCorridor + ' ' + b1.cy +
-                        ' L ' + upCorridor + ' ' + b2.cy +
-                        ' L ' + (b2.left - 1) + ' ' + b2.cy;
-                    lblX = b1.right + 3;
-                    lblY = b1.cy - 4;
-                    lblAnchor = 'start';
+                    var prefUpR = Math.min(b2.left - 9, b2.tdLeft + 6);
+                    var upRX = allocateVerticalX(prefUpR, b2.cy, b1.cy, -1);
+                    var enterUpY = b2.cy + claimEntryOffset(b2.id, 'left');
+                    pts = [
+                        { x: b1.right, y: b1.cy },
+                        { x: upRX, y: b1.cy },
+                        { x: upRX, y: enterUpY },
+                        { x: b2.left - 1, y: enterUpY }
+                    ];
                 }
             }
 
+            if (pts.length < 2) return;
+
+            // Daftarkan SELURUH segmen garis agar panah berikutnya tidak pernah tumpang tindih
+            registerPolylineLanes(pts);
+
+            var dParts = ['M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1)];
+            for (var k = 1; k < pts.length; k++) {
+                dParts.push('L ' + pts[k].x.toFixed(1) + ' ' + pts[k].y.toFixed(1));
+            }
+
             var path = document.createElementNS(svgNS, 'path');
-            path.setAttribute('d', dAttr);
+            path.setAttribute('d', dParts.join(' '));
             path.setAttribute('stroke', '#000000');
             path.setAttribute('stroke-width', '1.15');
             path.setAttribute('stroke-linejoin', 'miter');
@@ -1034,21 +1830,87 @@ function drawConnectors() {
             svg.appendChild(path);
 
             if (labelText) {
-                addLabel(labelText, lblX, lblY, lblAnchor);
+                placeSmartLabel(labelText, pts, preferEndLabel);
             }
+        }
+
+        // Pemetaan sisi keluar (port) non-crossing secara komprehensif untuk Belah Ketupat
+        function chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2) {
+            var p1 = 'bottom';
+            var p2 = 'right';
+            if (!curEl) return { p1: p1, p2: p2 };
+
+            var bc = getBox(curEl);
+            var b1 = el1 ? getBox(el1) : null;
+            var b2 = el2 ? getBox(el2) : null;
+
+            function relPos(b) {
+                if (!b) return 'none';
+                var dx = b.cx - bc.cx;
+                var dy = b.cy - bc.cy;
+                if (Math.abs(dx) < 3) return dy > 0 ? 'down' : 'up';
+                if (dx > 0) return dy > 0 ? 'down-right' : 'up-right';
+                return dy > 0 ? 'down-left' : 'up-left';
+            }
+
+            var r1 = relPos(b1);
+            var r2 = relPos(b2);
+
+            if (r1 === 'down' && r2 === 'up') { p1 = 'bottom'; p2 = 'right'; }
+            else if (r1 === 'up' && r2 === 'down') { p1 = 'right'; p2 = 'bottom'; }
+            else if (r1 === 'down' && (r2 === 'down-right' || r2 === 'up-right')) { p1 = 'bottom'; p2 = 'right'; }
+            else if (r1 === 'down' && (r2 === 'down-left' || r2 === 'up-left')) { p1 = 'bottom'; p2 = 'left'; }
+            else if ((r1 === 'down-right' || r1 === 'up-right') && r2 === 'down') { p1 = 'right'; p2 = 'bottom'; }
+            else if ((r1 === 'down-left' || r1 === 'up-left') && r2 === 'down') { p1 = 'left'; p2 = 'bottom'; }
+            else if ((r1 === 'down-right' || r1 === 'up-right') && (r2 === 'down-left' || r2 === 'up-left')) { p1 = 'right'; p2 = 'left'; }
+            else if ((r1 === 'down-left' || r1 === 'up-left') && (r2 === 'down-right' || r2 === 'up-right')) { p1 = 'left'; p2 = 'right'; }
+            else if (r1 === 'down' && r2 === 'down') {
+                if (isAdj1) { p1 = 'bottom'; p2 = 'left'; }
+                else if (isAdj2) { p1 = 'left'; p2 = 'bottom'; }
+                else { p1 = 'left'; p2 = 'right'; }
+            }
+            else if (r1 === 'up' && r2 === 'up') { p1 = 'left'; p2 = 'right'; }
+            else if ((r1 === 'down-right' || r1 === 'up-right') && (r2 === 'down-right' || r2 === 'up-right')) {
+                p1 = isAdj1 ? 'right' : 'bottom';
+                p2 = (p1 === 'right') ? 'bottom' : 'right';
+            }
+            else if ((r1 === 'down-left' || r1 === 'up-left') && (r2 === 'down-left' || r2 === 'up-left')) {
+                p1 = isAdj1 ? 'left' : 'bottom';
+                p2 = (p1 === 'left') ? 'bottom' : 'left';
+            }
+            else {
+                if (r1 === 'down-left' || r1 === 'up-left') p1 = 'left';
+                else if (r1 === 'down-right' || r1 === 'up-right') p1 = 'right';
+                else p1 = 'bottom';
+
+                if (r2 === 'down-right' || r2 === 'up-right' || r2 === 'up') p2 = (p1 !== 'right') ? 'right' : 'left';
+                else if (r2 === 'down-left' || r2 === 'up-left') p2 = (p1 !== 'left') ? 'left' : 'right';
+                else p2 = (p1 !== 'bottom') ? 'bottom' : 'right';
+            }
+
+            if (p1 === p2) {
+                p2 = (p1 === 'bottom') ? 'right' : 'bottom';
+            }
+            return { p1: p1, p2: p2 };
         }
 
         // 1. Panah dari Off-Page Connector MASUK -> langkah pertama halaman ini
         if (p > 0 && endIdx > startIdx) {
             var inEl = document.getElementById('offpage-in-' + p);
             var firstStepEl = document.getElementById('shape-' + startIdx);
-            connectElements(inEl, firstStepEl, { isAdjacent: true });
+            connectElements(inEl, firstStepEl, { isAdjacent: true, exitPort: 'bottom' });
         }
 
         // 2. Panah antar langkah pada halaman ini
         for (var i = startIdx; i < endIdx; i++) {
             var s = stepsList[i];
             var curEl = document.getElementById('shape-' + i);
+            if (!curEl) continue;
+
+            // Terminator - Selesai / Berhenti: menghentikan panah di langkah ini
+            if (s.jenis === 'end') {
+                continue;
+            }
 
             if (s.jenis === 'decision') {
                 var t1 = (s.target1 !== undefined && s.target1 !== '' && !isNaN(s.target1))
@@ -1056,39 +1918,64 @@ function drawConnectors() {
                     : (i + 1);
                 var lbl1 = (s.q1 && s.q1.trim()) ? s.q1.trim() : 'Ya';
 
-                if (t1 >= startIdx && t1 < endIdx && t1 !== i) {
-                    connectElements(curEl, document.getElementById('shape-' + t1), {
-                        isAdjacent: (t1 === i + 1),
-                        label: lbl1
-                    });
-                } else if (i === endIdx - 1 && t1 === endIdx && p < pages.length - 1) {
-                    connectElements(curEl, document.getElementById('offpage-out-' + p), {
-                        isAdjacent: true,
-                        label: lbl1
-                    });
-                }
-
                 var t2 = (s.target2 !== undefined && s.target2 !== '' && !isNaN(s.target2))
                     ? parseInt(s.target2, 10) - 1
                     : Math.max(0, i - 1);
                 var lbl2 = (s.q2 && s.q2.trim()) ? s.q2.trim() : 'Tidak';
 
+                var el1 = null;
+                if (t1 >= startIdx && t1 < endIdx && t1 !== i) {
+                    el1 = document.getElementById('shape-' + t1);
+                } else if (i === endIdx - 1 && t1 >= endIdx && p < pages.length - 1) {
+                    el1 = document.getElementById('offpage-out-' + p);
+                }
+
+                var el2 = null;
                 if (t2 >= startIdx && t2 < endIdx && t2 !== i) {
-                    connectElements(curEl, document.getElementById('shape-' + t2), {
-                        isAdjacent: (t2 === i + 1),
-                        label: lbl2
+                    el2 = document.getElementById('shape-' + t2);
+                } else if (i === endIdx - 1 && t2 >= endIdx && p < pages.length - 1) {
+                    el2 = document.getElementById('offpage-out-' + p);
+                }
+
+                var isAdj1 = (t1 === i + 1) || (el1 && el1.id === 'offpage-out-' + p);
+                var isAdj2 = (t2 === i + 1) || (el2 && el2.id === 'offpage-out-' + p);
+                var ports = chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2);
+
+                // Cabang 1 (Ya): label di PANGKAL panah
+                if (el1) {
+                    connectElements(curEl, el1, {
+                        isAdjacent: isAdj1,
+                        label: lbl1,
+                        exitPort: ports.p1,
+                        preferEndLabel: false
                     });
-                } else if (i === endIdx - 1 && t2 === endIdx && p < pages.length - 1) {
-                    connectElements(curEl, document.getElementById('offpage-out-' + p), {
-                        isAdjacent: true,
-                        label: lbl2
+                }
+
+                // Cabang 2 (Tidak): port terpisah & label di UJUNG panah
+                if (el2) {
+                    connectElements(curEl, el2, {
+                        isAdjacent: isAdj2,
+                        label: lbl2,
+                        exitPort: ports.p2,
+                        preferEndLabel: true
                     });
                 }
             } else {
-                if (i + 1 < endIdx) {
-                    connectElements(curEl, document.getElementById('shape-' + (i + 1)), { isAdjacent: true });
-                } else if (i === endIdx - 1 && p < pages.length - 1) {
-                    connectElements(curEl, document.getElementById('offpage-out-' + p), { isAdjacent: true });
+                // Langkah KOTAK (process) atau Terminator Mulai (start)
+                var nextIdx = i + 1;
+                if (s.jenis === 'process' && s.nextTarget !== undefined && String(s.nextTarget).trim() !== '' && !isNaN(s.nextTarget)) {
+                    nextIdx = parseInt(s.nextTarget, 10) - 1;
+                }
+
+                if (nextIdx >= startIdx && nextIdx < endIdx && nextIdx !== i) {
+                    connectElements(curEl, document.getElementById('shape-' + nextIdx), {
+                        isAdjacent: (nextIdx === i + 1)
+                    });
+                } else if (i === endIdx - 1 && nextIdx >= endIdx && p < pages.length - 1) {
+                    connectElements(curEl, document.getElementById('offpage-out-' + p), {
+                        isAdjacent: true,
+                        exitPort: 'bottom'
+                    });
                 }
             }
         }

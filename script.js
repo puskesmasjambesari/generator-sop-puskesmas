@@ -1,7 +1,11 @@
 // ==========================================================================
-// SCRIPT LOGIKA APLIKASI SOP AP GENERATOR - UPTD PUSKESMAS JAMBESARI
-// Standar PermenPANRB No. 35/2012 — Arial 10/11/12 pt, Tanpa Footer,
-// Keterangan Manual, Full-Height Page Fill, & Flowchart SVG Presisi
+// SOP AP GENERATOR v3.0 - UPTD PUSKESMAS JAMBESARI
+// Standar PermenPANRB No. 35/2012:
+// - Arial 10/11/12 pt (default 11 pt)
+// - Tanpa Footer & Tanpa Banner Lanjutan
+// - Kolom Keterangan 100% Input Manual
+// - Tinggi Tabel Halaman Penuh Menutup Rapat Hingga Margin Bawah
+// - Panah SVG Presisi Anti-Geser Saat Print/PDF
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -99,7 +103,6 @@ window.addEventListener('resize', function () {
     drawConnectors();
 });
 
-// Sinkron tanpa setTimeout agar mesin cetak langsung menangkap koordinat terbaru
 window.addEventListener('beforeprint', function () {
     drawConnectors();
 });
@@ -401,18 +404,19 @@ function renderStepsBuilder() {
         html += '<div><label>Output</label><input type="text" value="' + escapeHtml(s.output || '') + '" oninput="stepsList[' + i + '].output=this.value; updatePreview()"></div>';
         html += '</div>';
 
+        // Input manual untuk kolom Keterangan
         html += '<div class="form-group" style="margin-bottom:4px;"><label>Keterangan (Isian Manual)</label>' +
-            '<textarea rows="2" placeholder="Tulis keterangan tambahan jika diperlukan..." oninput="stepsList[' + i + '].keterangan=this.value; updatePreview()">' + escapeHtml(s.keterangan || '') + '</textarea></div>';
+            '<textarea rows="2" placeholder="Isi keterangan secara manual (opsional)..." oninput="stepsList[' + i + '].keterangan=this.value; updatePreview()">' + escapeHtml(s.keterangan || '') + '</textarea></div>';
 
         if (s.jenis === 'decision') {
             html += '<div class="decision-box">';
-            html += '<div style="font-size:0.72rem; font-weight:700; color:#1d4ed8; margin-bottom:5px;">Pengaturan Panah Percabangan (Flowchart)</div>';
+            html += '<div style="font-size:0.72rem; font-weight:700; color:#1d4ed8; margin-bottom:5px;">Pengaturan Arah Panah Keputusan</div>';
             html += '<div class="form-row" style="margin-bottom:6px;">';
-            html += '<div><label>Label Panah 1 (Ya)</label><input type="text" value="' + escapeHtml(s.q1 || '') + '" oninput="stepsList[' + i + '].q1=this.value; updatePreview()" placeholder="Default: Ya"></div>';
+            html += '<div><label>Label Panah 1</label><input type="text" value="' + escapeHtml(s.q1 || '') + '" oninput="stepsList[' + i + '].q1=this.value; updatePreview()" placeholder="Default: Ya"></div>';
             html += '<div><label>Target No. Langkah 1</label><input type="number" min="1" max="' + stepsList.length + '" value="' + escapeHtml(s.target1 || '') + '" oninput="stepsList[' + i + '].target1=this.value; updatePreview()" placeholder="Default: ' + (i + 2) + '"></div>';
             html += '</div>';
             html += '<div class="form-row">';
-            html += '<div><label>Label Panah 2 (Tidak)</label><input type="text" value="' + escapeHtml(s.q2 || '') + '" oninput="stepsList[' + i + '].q2=this.value; updatePreview()" placeholder="Default: Tidak"></div>';
+            html += '<div><label>Label Panah 2</label><input type="text" value="' + escapeHtml(s.q2 || '') + '" oninput="stepsList[' + i + '].q2=this.value; updatePreview()" placeholder="Default: Tidak"></div>';
             html += '<div><label>Target No. Langkah 2</label><input type="number" min="1" max="' + stepsList.length + '" value="' + escapeHtml(s.target2 || '') + '" oninput="stepsList[' + i + '].target2=this.value; updatePreview()" placeholder="Default: ' + Math.max(1, i) + '"></div>';
             html += '</div>';
             html += '</div>';
@@ -424,7 +428,7 @@ function renderStepsBuilder() {
 }
 
 // ==========================================================================
-// PEMBENTUK HTML SIMBOL SVG, HEADER IDENTITAS, COLGROUP, & BARIS TABEL
+// PEMBENTUK HTML SIMBOL SVG, IDENTITAS SOP, COLGROUP, & BARIS TABEL
 // ==========================================================================
 
 function getFormData() {
@@ -518,7 +522,7 @@ function buildHeaderPageOne(data) {
     return '<table class="sop-header-table">' +
         '<tr>' +
             '<td rowspan="6" class="logo-cell">' +
-                '<img src="' + logoSrc + '" alt="Logo Daerah" class="sop-logo-img" onerror="if(!this.dataset.tried){this.dataset.tried=1;this.src=\'Lambang_Bondowoso (1).jpg\';}else{this.style.visibility=\'hidden\';}" />' +
+                '<img src="' + logoSrc + '" alt="Logo Daerah" class="sop-logo-img" onload="drawConnectors()" onerror="if(!this.dataset.tried){this.dataset.tried=1;this.src=\'Lambang_Bondowoso (1).jpg\';}else{this.style.visibility=\'hidden\';}" />' +
                 '<div class="instansi-text">' + escapeHtml(data.pemda) + '<br>' + escapeHtml(data.dinas) + '<br>' + escapeHtml(data.puskesmas) + '</div>' +
             '</td>' +
             '<td class="meta-lbl">NOMOR SOP</td>' +
@@ -600,7 +604,7 @@ function buildStepRowHtml(globalIdx, sItem, assignIds) {
         }
     }
 
-    // Kolom Keterangan diisi sepenuhnya secara manual oleh pengguna
+    // Kolom Keterangan 100% manual (tidak ada isian otomatis dari belah ketupat)
     var ketText = (sItem.keterangan && sItem.keterangan.trim() !== '') ? escapeHtml(sItem.keterangan.trim()) : '';
 
     return '<tr class="step-row">' +
@@ -636,7 +640,7 @@ function buildConnectorRowHtml(pelaksanaName, letter, shapeId) {
 }
 
 // ==========================================================================
-// PAGINASI DINAMIS BERBASIS TINGGI AKTUAL KERTAS (TANPA FOOTER)
+// PAGINASI DINAMIS & PENUTUPAN TINGGI TABEL HALAMAN PENUH (PRESISI 2-PASS)
 // ==========================================================================
 
 function getPageMaxContentHeight(pageEl) {
@@ -679,7 +683,6 @@ function computeDynamicPageRanges(container, data) {
             tbody.insertAdjacentHTML('beforeend', buildConnectorRowHtml(prevPelaksana, 'A', 'tmp-in-' + pageIdx));
         }
 
-        // Ukur tinggi aktual baris konektor keluar (tepat sesuai font aktif)
         var testOutRow = document.createElement('tbody');
         testOutRow.innerHTML = buildConnectorRowHtml(pelaksanaList[0] || 'Pelaksana', 'A', 'tmp-measure-out');
         var probeTr = testOutRow.firstElementChild;
@@ -715,7 +718,6 @@ function computeDynamicPageRanges(container, data) {
         if (pageIdx > 30) break;
     }
 
-    // Aturan anti-yatim: hindari halaman terakhir hanya berisi 1 langkah tunggal
     if (ranges.length > 1) {
         var lastRange = ranges[ranges.length - 1];
         var prevRange = ranges[ranges.length - 2];
@@ -734,38 +736,50 @@ function getConnectorLetter(breakIndex) {
     return letters[breakIndex % letters.length];
 }
 
-// Merentangkan baris langkah pada halaman penuh (selain halaman terakhir) agar tabel menutup rapat hingga margin bawah
+// Menutup penuh tinggi tabel hingga batas margin bawah pada setiap halaman penuh (bukan halaman akhir)
 function balanceFullPageTableHeight(pageDiv) {
     var maxBodyHeight = getPageMaxContentHeight(pageDiv);
     var pageBody = pageDiv.querySelector('.page-body');
     if (!pageBody) return;
 
-    var slack = Math.floor(maxBodyHeight - pageBody.offsetHeight);
-    if (slack <= 1) return;
-
     var stepRows = pageDiv.querySelectorAll('tbody tr.step-row');
     if (stepRows.length === 0) return;
 
-    var baseHeights = [];
-    for (var i = 0; i < stepRows.length; i++) {
-        baseHeights.push(stepRows[i].offsetHeight);
-    }
+    var slack = Math.floor(maxBodyHeight - pageBody.offsetHeight);
+    if (slack > 1) {
+        var baseHeights = [];
+        for (var i = 0; i < stepRows.length; i++) {
+            baseHeights.push(stepRows[i].getBoundingClientRect().height);
+        }
 
-    var addPerRow = Math.floor(slack / stepRows.length);
-    var remainder = slack % stepRows.length;
+        var addPerRow = Math.floor(slack / stepRows.length);
+        var remainder = slack % stepRows.length;
 
-    for (var j = 0; j < stepRows.length; j++) {
-        var extra = addPerRow + (j < remainder ? 1 : 0);
-        var newH = baseHeights[j] + extra;
-        var cells = stepRows[j].children;
-        for (var c = 0; c < cells.length; c++) {
-            cells[c].style.height = newH + 'px';
+        for (var j = 0; j < stepRows.length; j++) {
+            var targetH = Math.floor(baseHeights[j] + addPerRow + (j < remainder ? 1 : 0));
+            stepRows[j].style.height = targetH + 'px';
+            var cells = stepRows[j].children;
+            for (var c = 0; c < cells.length; c++) {
+                cells[c].style.height = targetH + 'px';
+            }
+        }
+
+        // Pass ke-2 koreksi presisi 1 px akibat border-collapse
+        var residual = Math.floor(maxBodyHeight - pageBody.offsetHeight);
+        if (residual !== 0) {
+            var lastRow = stepRows[stepRows.length - 1];
+            var curLastH = Math.floor(lastRow.getBoundingClientRect().height);
+            var adjustedH = Math.max(30, curLastH + residual);
+            lastRow.style.height = adjustedH + 'px';
+            for (var k = 0; k < lastRow.children.length; k++) {
+                lastRow.children[k].style.height = adjustedH + 'px';
+            }
         }
     }
 }
 
 // ==========================================================================
-// RENDER PREVIEW MULTI-HALAMAN
+// RENDER PREVIEW MULTI-HALAMAN (TANPA FOOTER & TANPA BANNER LANJUTAN)
 // ==========================================================================
 
 function updatePreview() {
@@ -795,7 +809,6 @@ function updatePreview() {
         pageDiv.setAttribute('data-start-idx', startIdx);
         pageDiv.setAttribute('data-end-idx', endIdx);
 
-        // Halaman 1 memuat blok Identitas; halaman 2+ langsung mengulang kepala tabel tanpa banner/footer
         var headerHtml = (pageIdx === 0) ? buildHeaderPageOne(data) : '';
         var rowsHtml = '';
 
@@ -829,13 +842,11 @@ function updatePreview() {
 
         container.appendChild(pageDiv);
 
-        // Tutup penuh tinggi tabel hingga margin bawah untuk setiap halaman yang penuh (bukan halaman akhir)
         if (isFullPage) {
             balanceFullPageTableHeight(pageDiv);
         }
     }
 
-    // Gambar panah setelah penyesuaian tinggi baris selesai terhitung
     requestAnimationFrame(drawConnectors);
 }
 

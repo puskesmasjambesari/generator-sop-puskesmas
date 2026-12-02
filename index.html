@@ -24,21 +24,30 @@
             <div class="paper-switcher" role="group" aria-label="Pilih Ukuran dan Orientasi Kertas">
                 <span class="switcher-label"><i class="fa-solid fa-file-lines"></i> Kertas:</span>
                 <button type="button" class="paper-btn active" data-mode="a4-portrait" onclick="setPaperMode('a4-portrait')">
-                    <i class="fa-regular fa-file"></i> A4 Portrait
+                    A4 Portrait
                 </button>
                 <button type="button" class="paper-btn" data-mode="a4-landscape" onclick="setPaperMode('a4-landscape')">
-                    <i class="fa-regular fa-file fa-rotate-90"></i> A4 Landscape
+                    A4 Landscape
                 </button>
                 <button type="button" class="paper-btn" data-mode="f4-portrait" onclick="setPaperMode('f4-portrait')">
-                    <i class="fa-regular fa-file-lines"></i> F4 Portrait
+                    F4 Portrait
                 </button>
                 <button type="button" class="paper-btn" data-mode="f4-landscape" onclick="setPaperMode('f4-landscape')">
-                    <i class="fa-regular fa-file-lines fa-rotate-90"></i> F4 Landscape
+                    F4 Landscape
                 </button>
             </div>
+
+            <div class="paper-switcher" role="group" aria-label="Pilih Ukuran Huruf Arial">
+                <span class="switcher-label"><i class="fa-solid fa-font"></i> Arial:</span>
+                <button type="button" class="font-btn" data-font="10" onclick="setFontSize(10)">10 pt</button>
+                <button type="button" class="font-btn active" data-font="11" onclick="setFontSize(11)">11 pt</button>
+                <button type="button" class="font-btn" data-font="12" onclick="setFontSize(12)">12 pt</button>
+            </div>
+
             <span class="badge" id="pageSummaryBadge">
                 <i class="fa-solid fa-layer-group"></i> 1 Halaman
             </span>
+
             <button type="button" class="btn btn-success btn-nav-print" onclick="printSOP()">
                 <i class="fa-solid fa-print"></i> Cetak / PDF
             </button>
@@ -66,7 +75,7 @@
             <div class="card">
                 <div class="card-header"><i class="fa-solid fa-pen-to-square"></i> Konten SOP (Dinamis)</div>
                 <div class="card-body">
-                    <div class="form-group"><label>Judul SOP</label><input type="text" id="inpJudul" value="Pendaftaran Pasien Rawat Inap" oninput="updatePreview()"></div>
+                    <div class="form-group"><label>Nama / Judul SOP</label><input type="text" id="inpJudul" value="Pendaftaran Pasien Rawat Inap" oninput="updatePreview()"></div>
 
                     <div class="form-row">
                         <div class="form-group"><label>Nomor Urut SOP</label><input type="text" id="inpNoSOP" value="001" oninput="updatePreview()"></div>
@@ -126,7 +135,7 @@
             </div>
         </aside>
 
-        <!-- CONTAINER MULTI HALAMAN PREVIEW DINAMIS (A4 / F4 - PORTRAIT / LANDSCAPE) -->
+        <!-- CONTAINER MULTI HALAMAN PREVIEW DINAMIS -->
         <section class="preview-area" id="previewAreaContainer">
             <!-- Halaman dirender secara dinamis -->
         </section>

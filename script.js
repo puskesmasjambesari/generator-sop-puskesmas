@@ -1,6 +1,9 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.1)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.4)
 // Standar PermenPANRB No. 35/2012
+// - Fix: selector '.sop-table tbody' saat hitung paginasi halaman 1
+// - Fix: ukuran font 100% seragam di seluruh bagian dokumen (10/11/12 pt)
+// - Presisi panah & kompatibilitas Simpan/Upload CSV tetap dipertahankan utuh
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -10,10 +13,11 @@ var PAPER_MODES = {
     'f4-landscape': { w: '330mm', h: '215mm', landscape: true,  label: 'F4 Landscape' }
 };
 
+// Ukuran font SERAGAM di seluruh bagian dokumen SOP (Identitas, Meta, Kepala Tabel, Langkah, & Historis)
 var FONT_PRESETS = {
-    10: { body: '10pt', th: '9.5pt', meta: '9.5pt', title: '10.5pt', instansi: '10pt' },
-    11: { body: '11pt', th: '10pt',  meta: '10pt',  title: '11pt',   instansi: '10.5pt' },
-    12: { body: '12pt', th: '11pt',  meta: '11pt',  title: '12pt',   instansi: '11.5pt' }
+    10: { body: '10pt', th: '10pt', meta: '10pt', title: '10pt', instansi: '10pt' },
+    11: { body: '11pt', th: '11pt', meta: '11pt', title: '11pt', instansi: '11pt' },
+    12: { body: '12pt', th: '12pt', meta: '12pt', title: '12pt', instansi: '12pt' }
 };
 
 var currentPaperMode = 'a4-portrait';
@@ -108,7 +112,6 @@ function getTodayFileStamp() {
 }
 
 window.addEventListener('DOMContentLoaded', function () {
-    // Default tanggal pembuatan, tanggal efektif, dan tahun nomor SOP = tanggal/tahun sistem saat ini
     var now = new Date();
     var todayISO = getTodayISO();
     var currentYear = String(now.getFullYear());
@@ -271,15 +274,17 @@ function handleLogoUpload(event) {
 
 function printSOP() {
     updatePreview();
-    drawConnectors();
     requestAnimationFrame(function () {
         drawConnectors();
-        window.print();
+        requestAnimationFrame(function () {
+            drawConnectors();
+            window.print();
+        });
     });
 }
 
 // ==========================================================================
-// SIMPAN & UPLOAD DRAF SOP DALAM FORMAT CSV (RFC 4180 + UTF-8 BOM)
+// SIMPAN & UPLOAD DRAF SOP DALAM FORMAT CSV (100% KOMPATIBEL v4.0)
 // ==========================================================================
 
 function csvEscape(val) {
@@ -360,7 +365,7 @@ function saveToCSV() {
     lines.push(csvRow(['TIPE', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']));
 
     var metaFields = [
-        ['appVersion', '4.1'],
+        ['appVersion', '4.3'],
         ['paperMode', currentPaperMode],
         ['fontSize', String(currentFontSize)],
         ['offPageStyle', currentOffPageStyle],
@@ -581,6 +586,10 @@ function uploadFromCSV(event) {
             renderStepsBuilder();
             renderHistorisBuilder();
             updatePreview();
+
+            requestAnimationFrame(function () {
+                updatePreview();
+            });
         } catch (err) {
             alert('Gagal membaca berkas CSV: ' + err.message);
         }
@@ -761,9 +770,6 @@ function renderHistorisBuilder() {
 
 // ==========================================================================
 // MANAJEMEN LANGKAH-LANGKAH SOP
-// - Label "Keterangan"
-// - Langkah KOTAK punya input Langkah Berikutnya (nilai default langkah selanjutnya)
-// - Semua langkah bebas memilih Terminator (Mulai / Selesai-Berhenti)
 // ==========================================================================
 
 function setStepNextTarget(idx, val) {
@@ -846,7 +852,6 @@ function renderStepsBuilder() {
         html += '<div class="form-row" style="margin-bottom:6px;">';
         html += '<div><label>Pelaksana</label><select onchange="stepsList[' + i + '].pelaksana=this.value; updatePreview()">' + options + '</select></div>';
 
-        // Semua langkah bebas memilih Terminator (Mulai / Selesai-Berhenti), Proses (Kotak), atau Keputusan
         html += '<div><label>Simbol</label><select onchange="stepsList[' + i + '].jenis=this.value; renderStepsBuilder(); updatePreview()">';
         html += '<option value="start" ' + (s.jenis === 'start' ? 'selected' : '') + '>Terminator - Mulai (Kapsul)</option>';
         html += '<option value="process" ' + (s.jenis === 'process' ? 'selected' : '') + '>Proses (Kotak)</option>';
@@ -861,11 +866,9 @@ function renderStepsBuilder() {
         html += '<div><label>Output</label><input type="text" value="' + escapeHtml(s.output || '') + '" oninput="stepsList[' + i + '].output=this.value; updatePreview()"></div>';
         html += '</div>';
 
-        // Label Keterangan
         html += '<div class="form-group" style="margin-bottom:4px;"><label>Keterangan</label>' +
             '<textarea rows="2" placeholder="Isi keterangan (opsional)..." oninput="stepsList[' + i + '].keterangan=this.value; updatePreview()">' + escapeHtml(s.keterangan || '') + '</textarea></div>';
 
-        // Input Langkah Berikutnya untuk langkah KOTAK (menampilkan angka default langkah selanjutnya)
         if (s.jenis === 'process') {
             var autoNext = (i + 1 < stepsList.length) ? String(i + 2) : '';
             var displayNext = (s.nextTarget !== undefined && String(s.nextTarget).trim() !== '') ? String(s.nextTarget).trim() : autoNext;
@@ -927,21 +930,39 @@ function buildColgroupHtml() {
 
     var wNo, wUraian, wPelTotal, wKel, wWaktu, wOut, wKet;
     if (isLandscape) {
-        wNo = 4;
-        wPelTotal = n >= 5 ? 40 : 34;
-        wUraian = n >= 5 ? 24 : 27;
-        wKel = 9.5;
+        wNo = 3.5;
+        wPelTotal = n >= 5 ? 38 : (n === 4 ? 34 : 30);
+        wUraian = n >= 5 ? 24.5 : (n === 4 ? 26.5 : 28.5);
+        wKel = 11;
         wWaktu = 6.5;
-        wOut = 9.5;
+        wOut = 10.5;
         wKet = 100 - (wNo + wUraian + wPelTotal + wKel + wWaktu + wOut);
     } else {
-        wNo = 4.5;
-        wPelTotal = n >= 5 ? 36 : 30;
-        wUraian = n >= 5 ? 23.5 : 27;
-        wKel = 9.5;
-        wWaktu = 7;
-        wOut = 10;
-        wKet = 100 - (wNo + wUraian + wPelTotal + wKel + wWaktu + wOut);
+        if (n <= 3) {
+            wNo = 4;
+            wUraian = 27.5;
+            wPelTotal = 27;
+            wKel = 12.5;
+            wWaktu = 6.5;
+            wOut = 11;
+            wKet = 11.5;
+        } else if (n === 4) {
+            wNo = 3.8;
+            wUraian = 25.2;
+            wPelTotal = 31;
+            wKel = 12;
+            wWaktu = 6.5;
+            wOut = 10.5;
+            wKet = 11;
+        } else {
+            wNo = 3.5;
+            wUraian = 23.5;
+            wPelTotal = 35;
+            wKel = 11.5;
+            wWaktu = 6;
+            wOut = 10;
+            wKet = 10.5;
+        }
     }
 
     var eachPel = (wPelTotal / n).toFixed(3);
@@ -1006,8 +1027,8 @@ function buildHeaderPageOne(data) {
             '<td class="meta-lbl">DISAHKAN OLEH</td>' +
             '<td class="sig-cell">' +
                 '<div>KEPALA ' + escapeHtml(data.puskesmas).toUpperCase() + '</div>' +
-                '<div style="height: 28px;"></div>' +
-                '<div style="font-weight: bold; text-decoration: underline;">' + escapeHtml(data.kaPuskesmas) + '</div>' +
+                '<div class="sig-space"></div>' +
+                '<div class="sig-nama">' + escapeHtml(data.kaPuskesmas) + '</div>' +
                 '<div>NIP. ' + escapeHtml(data.nipKa) + '</div>' +
             '</td>' +
         '</tr>' +
@@ -1146,7 +1167,7 @@ function buildHistorisTableHtml(isStandalone) {
 }
 
 // ==========================================================================
-// PAGINASI DINAMIS & PENUTUPAN TINGGI TABEL HALAMAN PENUH (PRESISI 2-PASS)
+// PAGINASI DINAMIS & PENGUNCIAN TINGGI BARIS ANTI-DRIFT CETAK PDF/PRINTER
 // ==========================================================================
 
 function getPageMaxContentHeight(pageEl) {
@@ -1164,6 +1185,7 @@ function computeDynamicPageRanges(container, data) {
     var ranges = [];
     var cursor = 0;
     var pageIdx = 0;
+    var PRINT_ROW_BUFFER = 3;
 
     while (cursor < stepsList.length) {
         var tempPage = document.createElement('div');
@@ -1175,14 +1197,15 @@ function computeDynamicPageRanges(container, data) {
         tempPage.innerHTML =
             '<div class="page-body">' +
                 headerHtml +
-                '<table class="sop-table">' + buildTableHeadHtml() + '<tbody></tbody></table>' +
+                '<div class="sop-table-wrap"><table class="sop-table">' + buildTableHeadHtml() + '<tbody></tbody></table></div>' +
             '</div>';
 
         container.appendChild(tempPage);
 
         var maxBodyHeight = getPageMaxContentHeight(tempPage);
         var pageBody = tempPage.querySelector('.page-body');
-        var tbody = tempPage.querySelector('tbody');
+        // FIX PENTING: targetkan langsung '.sop-table tbody' (bukan tbody milik tabel kop identitas!)
+        var tbody = tempPage.querySelector('.sop-table tbody');
 
         if (pageIdx > 0) {
             var prevPelaksana = stepsList[cursor - 1] ? stepsList[cursor - 1].pelaksana : pelaksanaList[0];
@@ -1193,7 +1216,7 @@ function computeDynamicPageRanges(container, data) {
         testOutRow.innerHTML = buildConnectorRowHtml(pelaksanaList[0] || 'Pelaksana', getConnectorSymbolText(pageIdx), 'tmp-measure-out');
         var probeTr = testOutRow.firstElementChild;
         tbody.appendChild(probeTr);
-        var offPageRowHeight = probeTr.offsetHeight || 29;
+        var offPageRowHeight = probeTr.offsetHeight || 27;
         tbody.removeChild(probeTr);
 
         var count = 0;
@@ -1203,8 +1226,9 @@ function computeDynamicPageRanges(container, data) {
 
             var isLastGlobalStep = (stepIdx === stepsList.length - 1);
             var reserve = isLastGlobalStep ? 0 : offPageRowHeight;
+            var projectedBuffer = (count + 1) * PRINT_ROW_BUFFER + 4;
 
-            if (pageBody.offsetHeight + reserve > maxBodyHeight) {
+            if (pageBody.offsetHeight + reserve + projectedBuffer > maxBodyHeight) {
                 if (count === 0) {
                     count = 1;
                     break;
@@ -1237,43 +1261,82 @@ function computeDynamicPageRanges(container, data) {
     return ranges;
 }
 
+function lockRowExactHeight(tr, hPx) {
+    tr.style.height = hPx + 'px';
+    var cells = tr.children;
+    for (var c = 0; c < cells.length; c++) {
+        cells[c].style.height = hPx + 'px';
+    }
+}
+
+function lockStaticTableRows(pageDiv) {
+    var headRows = pageDiv.querySelectorAll('.sop-table thead tr');
+    for (var h = 0; h < headRows.length; h++) {
+        var hh = Math.ceil(headRows[h].getBoundingClientRect().height) + 1;
+        headRows[h].style.height = hh + 'px';
+    }
+    var connRows = pageDiv.querySelectorAll('.sop-table tbody tr.connector-row');
+    for (var c = 0; c < connRows.length; c++) {
+        var ch = Math.ceil(connRows[c].getBoundingClientRect().height);
+        lockRowExactHeight(connRows[c], ch);
+    }
+}
+
 function balanceFullPageTableHeight(pageDiv) {
+    lockStaticTableRows(pageDiv);
     var maxBodyHeight = getPageMaxContentHeight(pageDiv);
     var pageBody = pageDiv.querySelector('.page-body');
     if (!pageBody) return;
 
-    var stepRows = pageDiv.querySelectorAll('tbody tr.step-row');
+    var stepRows = pageDiv.querySelectorAll('.sop-table tbody tr.step-row');
     if (stepRows.length === 0) return;
+
+    var baseHeights = [];
+    for (var i = 0; i < stepRows.length; i++) {
+        baseHeights.push(Math.ceil(stepRows[i].getBoundingClientRect().height));
+    }
 
     var slack = Math.floor(maxBodyHeight - pageBody.offsetHeight);
     if (slack > 1) {
-        var baseHeights = [];
-        for (var i = 0; i < stepRows.length; i++) {
-            baseHeights.push(stepRows[i].getBoundingClientRect().height);
-        }
-
         var addPerRow = Math.floor(slack / stepRows.length);
         var remainder = slack % stepRows.length;
 
         for (var j = 0; j < stepRows.length; j++) {
-            var targetH = Math.floor(baseHeights[j] + addPerRow + (j < remainder ? 1 : 0));
-            stepRows[j].style.height = targetH + 'px';
-            var cells = stepRows[j].children;
-            for (var c = 0; c < cells.length; c++) {
-                cells[c].style.height = targetH + 'px';
-            }
+            var targetH = baseHeights[j] + addPerRow + (j < remainder ? 1 : 0);
+            lockRowExactHeight(stepRows[j], targetH);
         }
 
         var residual = Math.floor(maxBodyHeight - pageBody.offsetHeight);
         if (residual !== 0) {
             var lastRow = stepRows[stepRows.length - 1];
             var curLastH = Math.floor(lastRow.getBoundingClientRect().height);
-            var adjustedH = Math.max(30, curLastH + residual);
-            lastRow.style.height = adjustedH + 'px';
-            for (var k = 0; k < lastRow.children.length; k++) {
-                lastRow.children[k].style.height = adjustedH + 'px';
-            }
+            lockRowExactHeight(lastRow, Math.max(30, curLastH + residual));
         }
+    } else {
+        for (var m = 0; m < stepRows.length; m++) {
+            lockRowExactHeight(stepRows[m], baseHeights[m]);
+        }
+    }
+}
+
+function stabilizeLastPageRowHeights(pageDiv) {
+    lockStaticTableRows(pageDiv);
+    var maxBodyHeight = getPageMaxContentHeight(pageDiv);
+    var pageBody = pageDiv.querySelector('.page-body');
+    if (!pageBody) return;
+
+    var stepRows = pageDiv.querySelectorAll('.sop-table tbody tr.step-row');
+    if (stepRows.length === 0) return;
+
+    var availSlack = Math.max(0, Math.floor(maxBodyHeight - pageBody.offsetHeight));
+    var safeExtra = Math.min(3, Math.floor(availSlack / stepRows.length));
+
+    var heights = [];
+    for (var i = 0; i < stepRows.length; i++) {
+        heights.push(Math.ceil(stepRows[i].getBoundingClientRect().height) + safeExtra);
+    }
+    for (var j = 0; j < stepRows.length; j++) {
+        lockRowExactHeight(stepRows[j], heights[j]);
     }
 }
 
@@ -1327,16 +1390,20 @@ function updatePreview() {
         pageDiv.innerHTML =
             '<div class="page-body">' +
                 headerHtml +
-                '<table class="sop-table" id="table-page-' + pageIdx + '">' +
-                    buildTableHeadHtml() +
-                    '<tbody>' + rowsHtml + '</tbody>' +
-                '</table>' +
+                '<div class="sop-table-wrap">' +
+                    '<table class="sop-table" id="table-page-' + pageIdx + '">' +
+                        buildTableHeadHtml() +
+                        '<tbody>' + rowsHtml + '</tbody>' +
+                    '</table>' +
+                '</div>' +
             '</div>';
 
         container.appendChild(pageDiv);
 
         if (isFullFlowPage) {
             balanceFullPageTableHeight(pageDiv);
+        } else {
+            stabilizeLastPageRowHeights(pageDiv);
         }
     }
 
@@ -1374,10 +1441,7 @@ function updatePreview() {
 }
 
 // ==========================================================================
-// MESIN PANAH SVG ANTI-TUMPANG-TINDIH (NON-CROSSING PORTS + LANE RESERVATION)
-// - Cabang 1 (Ya): Label di PANGKAL panah
-// - Cabang 2 (Tidak): Port terpisah non-crossing & Label di UJUNG panah
-// - Seluruh segmen garis vertikal & horizontal didaftarkan anti-tumpuk
+// MESIN PANAH SVG PRESISI TERTAMBAT KE .sop-table-wrap (ANTI-DRIFT CETAK)
 // ==========================================================================
 
 function drawConnectors() {
@@ -1391,15 +1455,18 @@ function drawConnectors() {
 
     for (var p = 0; p < pages.length; p++) {
         var pageDiv = pages[p];
-        var pageRect = pageDiv.getBoundingClientRect();
-        if (pageRect.width === 0 || pageRect.height === 0) continue;
+        var tableWrap = pageDiv.querySelector('.sop-table-wrap');
+        if (!tableWrap) continue;
+
+        var wrapRect = tableWrap.getBoundingClientRect();
+        if (wrapRect.width === 0 || wrapRect.height === 0) continue;
 
         var startIdx = parseInt(pageDiv.getAttribute('data-start-idx'), 10);
         var endIdx = parseInt(pageDiv.getAttribute('data-end-idx'), 10);
 
         var svg = document.createElementNS(svgNS, 'svg');
         svg.setAttribute('class', 'connectorSvgOverlay');
-        svg.setAttribute('viewBox', '0 0 ' + pageRect.width.toFixed(2) + ' ' + pageRect.height.toFixed(2));
+        svg.setAttribute('viewBox', '0 0 ' + wrapRect.width.toFixed(2) + ' ' + wrapRect.height.toFixed(2));
         svg.setAttribute('preserveAspectRatio', 'none');
 
         var defs = document.createElementNS(svgNS, 'defs');
@@ -1407,7 +1474,7 @@ function drawConnectors() {
         marker.setAttribute('id', 'arrowhead-' + p);
         marker.setAttribute('markerWidth', '7');
         marker.setAttribute('markerHeight', '7');
-        marker.setAttribute('refX', '6');
+        marker.setAttribute('refX', '6.5');
         marker.setAttribute('refY', '3.5');
         marker.setAttribute('orient', 'auto');
         marker.setAttribute('markerUnits', 'userSpaceOnUse');
@@ -1429,24 +1496,25 @@ function drawConnectors() {
             var r = el.getBoundingClientRect();
             var td = el.closest('td');
             var tdRect = td ? td.getBoundingClientRect() : r;
+            var inset = 1;
             return {
                 id: el.id || '',
-                left: r.left - pageRect.left,
-                right: r.right - pageRect.left,
-                top: r.top - pageRect.top,
-                bottom: r.bottom - pageRect.top,
-                cx: r.left + r.width / 2 - pageRect.left,
-                cy: r.top + r.height / 2 - pageRect.top,
-                w: r.width,
-                h: r.height,
-                tdLeft: tdRect.left - pageRect.left,
-                tdRight: tdRect.right - pageRect.left,
-                tdTop: tdRect.top - pageRect.top,
-                tdBottom: tdRect.bottom - pageRect.top
+                left: (r.left - wrapRect.left) + inset,
+                right: (r.right - wrapRect.left) - inset,
+                top: (r.top - wrapRect.top) + inset,
+                bottom: (r.bottom - wrapRect.top) - inset,
+                cx: r.left + r.width / 2 - wrapRect.left,
+                cy: r.top + r.height / 2 - wrapRect.top,
+                w: r.width - inset * 2,
+                h: r.height - inset * 2,
+                tdLeft: tdRect.left - wrapRect.left,
+                tdRight: tdRect.right - wrapRect.left,
+                tdTop: tdRect.top - wrapRect.top,
+                tdBottom: tdRect.bottom - wrapRect.top
             };
         }
 
-        var pageShapes = pageDiv.querySelectorAll('.flow-svg');
+        var pageShapes = tableWrap.querySelectorAll('.flow-svg');
         for (var ps = 0; ps < pageShapes.length; ps++) {
             var sb = getBox(pageShapes[ps]);
             allShapeBoxes.push({
@@ -1479,7 +1547,7 @@ function drawConnectors() {
                 }
                 if (!clash) break;
                 x += dir * 7;
-                if (x < 8 || x > pageRect.width - 8) {
+                if (x < 6 || x > wrapRect.width - 6) {
                     dir = -dir;
                     x = preferredX + dir * 7 * (attempt + 1);
                 }
@@ -1538,7 +1606,6 @@ function drawConnectors() {
         function placeSmartLabel(textStr, pts, preferEnd) {
             if (!textStr || pts.length < 2) return;
 
-            // Kandidat di PANGKAL panah
             var s0 = pts[0], s1 = pts[1];
             var startCands = [];
             if (Math.abs(s0.x - s1.x) < 1.5) {
@@ -1551,7 +1618,6 @@ function drawConnectors() {
                 startCands.push({ x: s0.x + (goR ? 5 : -5), y: s0.y + 11, anchor: goR ? 'start' : 'end' });
             }
 
-            // Kandidat di UJUNG panah (tepat sebelum mata panah)
             var e0 = pts[pts.length - 2], e1 = pts[pts.length - 1];
             var endCands = [];
             if (Math.abs(e0.x - e1.x) < 1.5) {
@@ -1565,7 +1631,6 @@ function drawConnectors() {
                 endCands.push({ x: ex, y: e1.y + 11, anchor: enterFromRight ? 'start' : 'end' });
             }
 
-            // Kandidat cadangan di segmen tengah
             var midCands = [];
             if (pts.length >= 3) {
                 var m0 = pts[1], m1 = pts[2];
@@ -1591,12 +1656,12 @@ function drawConnectors() {
                 var cand = { x: candidates[c].x, y: candidates[c].y, anchor: candidates[c].anchor };
                 var box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
 
-                if (box.left < 6) {
-                    cand.x += (6 - box.left);
+                if (box.left < 4) {
+                    cand.x += (4 - box.left);
                     box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
                 }
-                if (box.right > pageRect.width - 6) {
-                    cand.x -= (box.right - (pageRect.width - 6));
+                if (box.right > wrapRect.width - 4) {
+                    cand.x -= (box.right - (wrapRect.width - 4));
                     box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
                 }
 
@@ -1664,11 +1729,10 @@ function drawConnectors() {
             var pts = [];
 
             if (!isBackward) {
-                // ALUR KE BAWAH
                 if (sameCol && isAdjacent && (!forceExitPort || forceExitPort === 'bottom')) {
                     pts = [
                         { x: b1.cx, y: b1.bottom },
-                        { x: b2.cx, y: b2.top - 1 }
+                        { x: b2.cx, y: b2.top }
                     ];
                 } else if (!sameCol && isAdjacent && forceExitPort === 'bottom') {
                     var gapMidY = allocateHorizontalY((b1.bottom + b2.top) / 2, b1.cx, b2.cx, 1);
@@ -1677,7 +1741,7 @@ function drawConnectors() {
                         { x: b1.cx, y: b1.bottom },
                         { x: b1.cx, y: gapMidY },
                         { x: targetX, y: gapMidY },
-                        { x: targetX, y: b2.top - 1 }
+                        { x: targetX, y: b2.top }
                     ];
                 } else if (!sameCol && isAdjacent && (forceExitPort === 'right' || forceExitPort === 'left' || !forceExitPort)) {
                     var goRight = (forceExitPort === 'right') || (!forceExitPort && b2.cx > b1.cx);
@@ -1692,7 +1756,7 @@ function drawConnectors() {
                             { x: turnX, y: b1.cy },
                             { x: turnX, y: midTurnY },
                             { x: enterX, y: midTurnY },
-                            { x: enterX, y: b2.top - 1 }
+                            { x: enterX, y: b2.top }
                         ];
                     } else {
                         var exitY = allocateHorizontalY(b1.cy, startX, enterX, 1);
@@ -1700,7 +1764,7 @@ function drawConnectors() {
                             pts = [
                                 { x: startX, y: b1.cy },
                                 { x: enterX, y: b1.cy },
-                                { x: enterX, y: b2.top - 1 }
+                                { x: enterX, y: b2.top }
                             ];
                         } else {
                             var stubX = goRight ? (startX + 6) : (startX - 6);
@@ -1709,7 +1773,7 @@ function drawConnectors() {
                                 { x: stubX, y: b1.cy },
                                 { x: stubX, y: exitY },
                                 { x: enterX, y: exitY },
-                                { x: enterX, y: b2.top - 1 }
+                                { x: enterX, y: b2.top }
                             ];
                         }
                     }
@@ -1724,7 +1788,7 @@ function drawConnectors() {
                             { x: b1.right, y: b1.cy },
                             { x: rx, y: b1.cy },
                             { x: rx, y: eyR },
-                            { x: b2.right + 1, y: eyR }
+                            { x: b2.right, y: eyR }
                         ];
                     } else {
                         var prefLX = Math.max(b1.tdLeft + 4, b1.left - 11);
@@ -1735,7 +1799,7 @@ function drawConnectors() {
                             { x: b1.left, y: b1.cy },
                             { x: lx, y: b1.cy },
                             { x: lx, y: eyL },
-                            { x: b2.left - 1, y: eyL }
+                            { x: b2.left, y: eyL }
                         ];
                     }
                 } else {
@@ -1751,7 +1815,7 @@ function drawConnectors() {
                             { x: b1.cx, y: dropY },
                             { x: cxLane, y: dropY },
                             { x: cxLane, y: ey },
-                            { x: toRight ? (b2.left - 1) : (b2.right + 1), y: ey }
+                            { x: toRight ? b2.left : b2.right, y: ey }
                         ];
                     } else {
                         var exitSideR = (forceExitPort === 'right') || (!forceExitPort && toRight);
@@ -1766,12 +1830,11 @@ function drawConnectors() {
                             { x: sX, y: b1.cy },
                             { x: vLane, y: b1.cy },
                             { x: vLane, y: tY },
-                            { x: toRight ? (b2.left - 1) : (b2.right + 1), y: tY }
+                            { x: toRight ? b2.left : b2.right, y: tY }
                         ];
                     }
                 }
             } else {
-                // ALUR BALIK KE ATAS (FEEDBACK / "TIDAK")
                 var useLeftBack = (forceExitPort === 'left') || (!forceExitPort && b2.cx < b1.cx - 3);
                 if (useLeftBack) {
                     var minLeft = Math.min(b1.left, b2.left);
@@ -1783,7 +1846,7 @@ function drawConnectors() {
                         { x: b1.left, y: b1.cy },
                         { x: backLX, y: b1.cy },
                         { x: backLX, y: enterLY },
-                        { x: b2.left - 1, y: enterLY }
+                        { x: b2.left, y: enterLY }
                     ];
                 } else if (sameCol || b2.cx <= b1.cx + 3) {
                     var maxRight = Math.max(b1.right, b2.right);
@@ -1795,7 +1858,7 @@ function drawConnectors() {
                         { x: b1.right, y: b1.cy },
                         { x: backRX, y: b1.cy },
                         { x: backRX, y: enterRY },
-                        { x: b2.right + 1, y: enterRY }
+                        { x: b2.right, y: enterRY }
                     ];
                 } else {
                     var prefUpR = Math.min(b2.left - 9, b2.tdLeft + 6);
@@ -1805,14 +1868,13 @@ function drawConnectors() {
                         { x: b1.right, y: b1.cy },
                         { x: upRX, y: b1.cy },
                         { x: upRX, y: enterUpY },
-                        { x: b2.left - 1, y: enterUpY }
+                        { x: b2.left, y: enterUpY }
                     ];
                 }
             }
 
             if (pts.length < 2) return;
 
-            // Daftarkan SELURUH segmen garis agar panah berikutnya tidak pernah tumpang tindih
             registerPolylineLanes(pts);
 
             var dParts = ['M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1)];
@@ -1834,7 +1896,6 @@ function drawConnectors() {
             }
         }
 
-        // Pemetaan sisi keluar (port) non-crossing secara komprehensif untuk Belah Ketupat
         function chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2) {
             var p1 = 'bottom';
             var p2 = 'right';
@@ -1907,7 +1968,6 @@ function drawConnectors() {
             var curEl = document.getElementById('shape-' + i);
             if (!curEl) continue;
 
-            // Terminator - Selesai / Berhenti: menghentikan panah di langkah ini
             if (s.jenis === 'end') {
                 continue;
             }
@@ -1941,7 +2001,6 @@ function drawConnectors() {
                 var isAdj2 = (t2 === i + 1) || (el2 && el2.id === 'offpage-out-' + p);
                 var ports = chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2);
 
-                // Cabang 1 (Ya): label di PANGKAL panah
                 if (el1) {
                     connectElements(curEl, el1, {
                         isAdjacent: isAdj1,
@@ -1951,7 +2010,6 @@ function drawConnectors() {
                     });
                 }
 
-                // Cabang 2 (Tidak): port terpisah & label di UJUNG panah
                 if (el2) {
                     connectElements(curEl, el2, {
                         isAdjacent: isAdj2,
@@ -1961,7 +2019,6 @@ function drawConnectors() {
                     });
                 }
             } else {
-                // Langkah KOTAK (process) atau Terminator Mulai (start)
                 var nextIdx = i + 1;
                 if (s.jenis === 'process' && s.nextTarget !== undefined && String(s.nextTarget).trim() !== '' && !isNaN(s.nextTarget)) {
                     nextIdx = parseInt(s.nextTarget, 10) - 1;
@@ -1980,6 +2037,6 @@ function drawConnectors() {
             }
         }
 
-        pageDiv.appendChild(svg);
+        tableWrap.appendChild(svg);
     }
 }

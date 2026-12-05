@@ -1,9 +1,10 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.9)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.10)
 // Standar PermenPANRB No. 35/2012
 // - Semua fitur & struktur CSV v4.0 dipertahankan 100% utuh (tanpa unsur baru di CSV)
+// - Opsi A: Inline Off-Page Connector otomatis untuk cabang/loopback lintas halaman
 // - Pemenggalan suku kata otomatis Bahasa Indonesia (soft hyphen) pada header tabel
-// - Perbaikan scroll horizontal mode Landscape + Zoom (Fit Lebar, 75%, 85%, 100%)
+// - Scroll horizontal mode Landscape + Zoom (Fit Lebar, 75%, 85%, 100%)
 // - Daftar Tilik otomatis dari stepsList & Asisten AI Gemini 3.5 Flash Lite
 // ==========================================================================
 
@@ -28,6 +29,7 @@ var currentZoomMode = '1';        // 'fit', '0.75', '0.85', '1' (Default: 100%)
 var isManualNomorSOP = false;
 var customLogoDataUrl = '';
 var totalPages = 1;
+var currentCrossPagePlan = null;
 
 var showHistoris = false;
 var historisList = [
@@ -342,11 +344,16 @@ function setOffPageStyle(styleKey) {
     updatePreview();
 }
 
-function getConnectorSymbolText(breakIndex) {
-    if (currentOffPageStyle === 'none') return '';
-    if (currentOffPageStyle === 'number') return String(breakIndex + 1);
+function formatOffPageCode(idx, styleKey) {
+    if (styleKey === 'none') return '';
+    if (styleKey === 'number') return String(idx + 1);
     var letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    return letters[breakIndex % letters.length];
+    if (idx < 26) return letters[idx];
+    return letters[Math.floor(idx / 26) - 1] + letters[idx % 26];
+}
+
+function getConnectorSymbolText(breakIndex) {
+    return formatOffPageCode(breakIndex, currentOffPageStyle);
 }
 
 function handleLogoUpload(event) {
@@ -1337,6 +1344,121 @@ function renderStepsBuilder() {
 }
 
 // ==========================================================================
+// PEMETAAN KONEKTOR LINTAS HALAMAN (OPSI A: INLINE OFF-PAGE CONNECTOR)
+// ==========================================================================
+
+function resolveStepTargets(i, s) {
+    var total = stepsList.length;
+    if (!s || s.jenis === 'end') return [];
+
+    if (s.jenis === 'decision') {
+        var t1 = (s.target1 !== undefined && String(s.target1).trim() !== '' && !isNaN(s.target1))
+            ? parseInt(s.target1, 10) - 1
+            : (i + 1);
+        var lbl1 = (s.q1 && s.q1.trim()) ? s.q1.trim() : 'Ya';
+
+        var t2 = (s.target2 !== undefined && String(s.target2).trim() !== '' && !isNaN(s.target2))
+            ? parseInt(s.target2, 10) - 1
+            : Math.max(0, i - 1);
+        var lbl2 = (s.q2 && s.q2.trim()) ? s.q2.trim() : 'Tidak';
+
+        var out = [];
+        if (t1 >= 0 && t1 < total && t1 !== i) {
+            out.push({ toIdx: t1, label: lbl1, branch: 1 });
+        }
+        if (t2 >= 0 && t2 < total && t2 !== i && t2 !== t1) {
+            out.push({ toIdx: t2, label: lbl2, branch: 2 });
+        }
+        return out;
+    }
+
+    var nextIdx = i + 1;
+    if (s.jenis === 'process' && s.nextTarget !== undefined && String(s.nextTarget).trim() !== '' && !isNaN(s.nextTarget)) {
+        nextIdx = parseInt(s.nextTarget, 10) - 1;
+    }
+    if (nextIdx >= 0 && nextIdx < total && nextIdx !== i) {
+        return [{ toIdx: nextIdx, label: '', branch: 0 }];
+    }
+    return [];
+}
+
+function buildCrossPagePlan(pageRanges) {
+    var stepToPage = {};
+    for (var p = 0; p < pageRanges.length; p++) {
+        var r = pageRanges[p];
+        for (var k = r.start; k < r.start + r.count; k++) {
+            stepToPage[k] = p;
+        }
+    }
+
+    var allLinks = [];
+    var primaryByBreak = {};
+    var inlineByFrom = {};
+
+    for (var i = 0; i < stepsList.length; i++) {
+        var fromPage = stepToPage[i];
+        if (fromPage === undefined) continue;
+
+        var pageEndIdx = pageRanges[fromPage].start + pageRanges[fromPage].count;
+        var targets = resolveStepTargets(i, stepsList[i]);
+
+        for (var t = 0; t < targets.length; t++) {
+            var tr = targets[t];
+            var toPage = stepToPage[tr.toIdx];
+            if (toPage === undefined || toPage === fromPage) continue;
+
+            var isPrimary = (
+                toPage === fromPage + 1 &&
+                i === pageEndIdx - 1 &&
+                tr.toIdx === pageEndIdx &&
+                !primaryByBreak[fromPage]
+            );
+
+            var link = {
+                isPrimary: isPrimary,
+                breakIdx: isPrimary ? fromPage : -1,
+                fromIdx: i,
+                toIdx: tr.toIdx,
+                fromPage: fromPage,
+                toPage: toPage,
+                label: tr.label,
+                branch: tr.branch,
+                code: ''
+            };
+
+            allLinks.push(link);
+            if (isPrimary) {
+                primaryByBreak[fromPage] = link;
+            } else {
+                if (!inlineByFrom[i]) inlineByFrom[i] = [];
+                inlineByFrom[i].push(link);
+            }
+        }
+    }
+
+    var inlineLinks = allLinks.filter(function (l) { return !l.isPrimary; });
+
+    // Smart Auto-Label: jika ada cabang/loopback lintas halaman dan opsi dipilih 'none' (Kosong),
+    // otomatis aktifkan kode huruf (A, B, C...) agar seluruh pasangan konektor tidak ambigu.
+    var effectiveStyle = currentOffPageStyle;
+    if (effectiveStyle === 'none' && inlineLinks.length > 0) {
+        effectiveStyle = 'letter';
+    }
+
+    for (var idx = 0; idx < allLinks.length; idx++) {
+        allLinks[idx].code = formatOffPageCode(idx, effectiveStyle);
+    }
+
+    return {
+        stepToPage: stepToPage,
+        primaryByBreak: primaryByBreak,
+        inlineLinks: inlineLinks,
+        inlineByFrom: inlineByFrom,
+        effectiveStyle: effectiveStyle
+    };
+}
+
+// ==========================================================================
 // PEMBENTUK HTML SIMBOL SVG, IDENTITAS SOP, COLGROUP, BARIS, HISTORIS, & TILIK
 // ==========================================================================
 
@@ -1435,8 +1557,9 @@ function buildShapeSvg(jenis, shapeId) {
 }
 
 function buildOffPageSvg(symbolText, shapeId) {
+    var fontSz = (symbolText && symbolText.length > 1) ? '7.5' : '9';
     var innerText = symbolText
-        ? '<text x="11" y="11.5" text-anchor="middle" font-size="9" font-weight="bold" font-family="Arial" fill="#000000">' + escapeHtml(symbolText) + '</text>'
+        ? '<text x="11" y="11.5" text-anchor="middle" font-size="' + fontSz + '" font-weight="bold" font-family="Arial" fill="#000000">' + escapeHtml(symbolText) + '</text>'
         : '';
     return '<svg class="flow-svg" id="' + shapeId + '" data-shape="offpage" width="22" height="21" viewBox="0 0 22 21">' +
         '<polygon points="1,1 21,1 21,12 11,20 1,12" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>' +
@@ -1986,6 +2109,7 @@ function updatePreview() {
 
     var pageRanges = computeDynamicPageRanges(container, data);
     var flowPagesCount = pageRanges.length;
+    currentCrossPagePlan = buildCrossPagePlan(pageRanges);
     var lastFlowPage = null;
 
     for (var pageIdx = 0; pageIdx < flowPagesCount; pageIdx++) {
@@ -2004,11 +2128,11 @@ function updatePreview() {
         var headerHtml = (pageIdx === 0) ? buildHeaderPageOne(data) : '';
         var rowsHtml = '';
 
-        // Off-page connector MASUK di bagian atas halaman lanjutan (Halaman 2+)
-        if (pageIdx > 0 && startIdx > 0) {
-            var incomingSym = getConnectorSymbolText(pageIdx - 1);
+        // Off-page connector MASUK di bagian atas halaman lanjutan (hanya jika memang ada alur lanjutan langsung)
+        var incomingPrimary = (pageIdx > 0) ? currentCrossPagePlan.primaryByBreak[pageIdx - 1] : null;
+        if (incomingPrimary && startIdx > 0) {
             var prevStepPelaksana = stepsList[startIdx - 1].pelaksana;
-            rowsHtml += buildConnectorRowHtml(prevStepPelaksana, incomingSym, 'offpage-in-' + pageIdx);
+            rowsHtml += buildConnectorRowHtml(prevStepPelaksana, incomingPrimary.code, 'offpage-in-' + pageIdx);
         }
 
         // Baris langkah-langkah utama
@@ -2016,11 +2140,11 @@ function updatePreview() {
             rowsHtml += buildStepRowHtml(idx, stepsList[idx], true);
         }
 
-        // Off-page connector KELUAR di bagian bawah halaman penuh
-        if (isFullFlowPage && endIdx > startIdx) {
-            var outgoingSym = getConnectorSymbolText(pageIdx);
+        // Off-page connector KELUAR di bagian bawah halaman penuh (hanya jika memang ada alur lanjutan langsung)
+        var outgoingPrimary = isFullFlowPage ? currentCrossPagePlan.primaryByBreak[pageIdx] : null;
+        if (outgoingPrimary && endIdx > startIdx) {
             var lastStepPelaksana = stepsList[endIdx - 1].pelaksana;
-            rowsHtml += buildConnectorRowHtml(lastStepPelaksana, outgoingSym, 'offpage-out-' + pageIdx);
+            rowsHtml += buildConnectorRowHtml(lastStepPelaksana, outgoingPrimary.code, 'offpage-out-' + pageIdx);
         }
 
         pageDiv.innerHTML =
@@ -2085,7 +2209,7 @@ function updatePreview() {
 }
 
 // ==========================================================================
-// MESIN PANAH SVG PRESISI TERTAMBAT KE .sop-table-wrap (ANTI-DRIFT CETAK)
+// MESIN PANAH SVG PRESISI + INLINE OFF-PAGE CONNECTOR (OPSI A)
 // ==========================================================================
 
 function drawConnectors(skipRezoom) {
@@ -2099,6 +2223,7 @@ function drawConnectors(skipRezoom) {
 
     var pages = document.querySelectorAll('.a4-page[data-has-flow="1"]');
     var svgNS = 'http://www.w3.org/2000/svg';
+    var plan = currentCrossPagePlan || { stepToPage: {}, primaryByBreak: {}, inlineLinks: [], inlineByFrom: {} };
 
     for (var p = 0; p < pages.length; p++) {
         var pageDiv = pages[p];
@@ -2110,6 +2235,22 @@ function drawConnectors(skipRezoom) {
 
         var startIdx = parseInt(pageDiv.getAttribute('data-start-idx'), 10);
         var endIdx = parseInt(pageDiv.getAttribute('data-end-idx'), 10);
+
+        // Hitung batas zona kolom Pelaksana & batas bawah kepala tabel agar segi lima inline selalu aman
+        var pelZoneLeft = 0;
+        var pelZoneRight = wrapRect.width;
+        var firstFlowRow = tableWrap.querySelector('tbody tr.step-row');
+        if (firstFlowRow) {
+            var flowCells = firstFlowRow.querySelectorAll('td.flow-cell');
+            if (flowCells.length > 0) {
+                var firstRect = flowCells[0].getBoundingClientRect();
+                var lastRect = flowCells[flowCells.length - 1].getBoundingClientRect();
+                pelZoneLeft = (firstRect.left - wrapRect.left) + 2;
+                pelZoneRight = (lastRect.right - wrapRect.left) - 2;
+            }
+        }
+        var theadEl = tableWrap.querySelector('thead');
+        var theadBottom = theadEl ? (theadEl.getBoundingClientRect().bottom - wrapRect.top) : 0;
 
         var svg = document.createElementNS(svgNS, 'svg');
         svg.setAttribute('class', 'connectorSvgOverlay');
@@ -2138,6 +2279,16 @@ function drawConnectors(skipRezoom) {
         var placedLabelBoxes = [];
         var allShapeBoxes = [];
         var usedEntryCounts = {};
+        var usedNodeSides = {};
+
+        var INLINE_PW = 20;
+        var INLINE_PH = 19;
+
+        function markNodeSide(nodeId, side) {
+            if (!nodeId || !side) return;
+            if (!usedNodeSides[nodeId]) usedNodeSides[nodeId] = {};
+            usedNodeSides[nodeId][side] = true;
+        }
 
         function getBox(el) {
             var r = el.getBoundingClientRect();
@@ -2194,7 +2345,7 @@ function drawConnectors(skipRezoom) {
                 }
                 if (!clash) break;
                 x += dir * 7;
-                if (x < 6 || x > wrapRect.width - 6) {
+                if (x < pelZoneLeft + 4 || x > pelZoneRight - 4) {
                     dir = -dir;
                     x = preferredX + dir * 7 * (attempt + 1);
                 }
@@ -2250,6 +2401,29 @@ function drawConnectors(skipRezoom) {
             };
         }
 
+        function appendLabelSvg(textStr, x, y, anchor, finalBox) {
+            placedLabelBoxes.push({
+                left: finalBox.left - 3,
+                right: finalBox.right + 3,
+                top: finalBox.top - 2,
+                bottom: finalBox.bottom + 2
+            });
+
+            var txt = document.createElementNS(svgNS, 'text');
+            txt.textContent = textStr;
+            txt.setAttribute('x', x.toFixed(1));
+            txt.setAttribute('y', y.toFixed(1));
+            txt.setAttribute('text-anchor', anchor || 'start');
+            txt.setAttribute('font-size', '7.8pt');
+            txt.setAttribute('font-family', 'Arial, Helvetica, sans-serif');
+            txt.setAttribute('font-weight', 'bold');
+            txt.setAttribute('fill', '#000000');
+            txt.setAttribute('stroke', '#ffffff');
+            txt.setAttribute('stroke-width', '3.4');
+            txt.setAttribute('paint-order', 'stroke');
+            svg.appendChild(txt);
+        }
+
         function placeSmartLabel(textStr, pts, preferEnd) {
             if (!textStr || pts.length < 2) return;
 
@@ -2303,12 +2477,12 @@ function drawConnectors(skipRezoom) {
                 var cand = { x: candidates[c].x, y: candidates[c].y, anchor: candidates[c].anchor };
                 var box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
 
-                if (box.left < 4) {
-                    cand.x += (4 - box.left);
+                if (box.left < pelZoneLeft) {
+                    cand.x += (pelZoneLeft - box.left);
                     box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
                 }
-                if (box.right > wrapRect.width - 4) {
-                    cand.x -= (box.right - (wrapRect.width - 4));
+                if (box.right > pelZoneRight) {
+                    cand.x -= (box.right - pelZoneRight);
                     box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
                 }
 
@@ -2329,26 +2503,162 @@ function drawConnectors(skipRezoom) {
             }
 
             var finalBox = best._box || computeLabelBox(textStr, best.x, best.y, best.anchor);
-            placedLabelBoxes.push({
-                left: finalBox.left - 3,
-                right: finalBox.right + 3,
-                top: finalBox.top - 2,
-                bottom: finalBox.bottom + 2
+            appendLabelSvg(textStr, best.x, best.y, best.anchor, finalBox);
+        }
+
+        function placeInlineArrowLabel(textStr, x1, y1, x2, y2) {
+            if (!textStr) return;
+            var midX = (x1 + x2) / 2;
+            var topY = Math.min(y1, y2) - 4;
+            var botY = Math.max(y1, y2) + 11;
+            var candidates = [
+                { x: midX, y: topY, anchor: 'middle' },
+                { x: midX, y: botY, anchor: 'middle' }
+            ];
+
+            var best = candidates[0];
+            var bestScore = 999999;
+
+            for (var c = 0; c < candidates.length; c++) {
+                var cand = { x: candidates[c].x, y: candidates[c].y, anchor: candidates[c].anchor };
+                var box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
+
+                if (box.left < pelZoneLeft) {
+                    cand.x += (pelZoneLeft - box.left);
+                    box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
+                }
+                if (box.right > pelZoneRight) {
+                    cand.x -= (box.right - pelZoneRight);
+                    box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
+                }
+
+                var score = c * 0.1;
+                if (box.top < theadBottom + 1) score += 80;
+                for (var lb = 0; lb < placedLabelBoxes.length; lb++) {
+                    if (boxesOverlap(box, placedLabelBoxes[lb])) score += 120;
+                }
+                for (var sbIdx = 0; sbIdx < allShapeBoxes.length; sbIdx++) {
+                    if (boxesOverlap(box, allShapeBoxes[sbIdx])) score += 60;
+                }
+
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = cand;
+                    best._box = box;
+                }
+                if (score < 1) break;
+            }
+
+            var finalBox = best._box || computeLabelBox(textStr, best.x, best.y, best.anchor);
+            appendLabelSvg(textStr, best.x, best.y, best.anchor, finalBox);
+        }
+
+        function drawInlinePentagon(px, py, codeText) {
+            var g = document.createElementNS(svgNS, 'g');
+            var poly = document.createElementNS(svgNS, 'polygon');
+            var ptsStr = [
+                px.toFixed(1) + ',' + py.toFixed(1),
+                (px + INLINE_PW).toFixed(1) + ',' + py.toFixed(1),
+                (px + INLINE_PW).toFixed(1) + ',' + (py + 12).toFixed(1),
+                (px + INLINE_PW / 2).toFixed(1) + ',' + (py + INLINE_PH).toFixed(1),
+                px.toFixed(1) + ',' + (py + 12).toFixed(1)
+            ].join(' ');
+            poly.setAttribute('points', ptsStr);
+            poly.setAttribute('fill', '#ffffff');
+            poly.setAttribute('stroke', '#000000');
+            poly.setAttribute('stroke-width', '1.35');
+            g.appendChild(poly);
+
+            if (codeText) {
+                var t = document.createElementNS(svgNS, 'text');
+                t.textContent = codeText;
+                t.setAttribute('x', (px + INLINE_PW / 2).toFixed(1));
+                t.setAttribute('y', (py + 10.5).toFixed(1));
+                t.setAttribute('text-anchor', 'middle');
+                t.setAttribute('font-size', codeText.length > 1 ? '7pt' : '8pt');
+                t.setAttribute('font-family', 'Arial, Helvetica, sans-serif');
+                t.setAttribute('font-weight', 'bold');
+                t.setAttribute('fill', '#000000');
+                g.appendChild(t);
+            }
+
+            svg.appendChild(g);
+            allShapeBoxes.push({
+                left: px - 2,
+                right: px + INLINE_PW + 2,
+                top: py - 2,
+                bottom: py + INLINE_PH + 2
             });
 
-            var txt = document.createElementNS(svgNS, 'text');
-            txt.textContent = textStr;
-            txt.setAttribute('x', best.x.toFixed(1));
-            txt.setAttribute('y', best.y.toFixed(1));
-            txt.setAttribute('text-anchor', best.anchor || 'start');
-            txt.setAttribute('font-size', '7.8pt');
-            txt.setAttribute('font-family', 'Arial, Helvetica, sans-serif');
-            txt.setAttribute('font-weight', 'bold');
-            txt.setAttribute('fill', '#000000');
-            txt.setAttribute('stroke', '#ffffff');
-            txt.setAttribute('stroke-width', '3.4');
-            txt.setAttribute('paint-order', 'stroke');
-            svg.appendChild(txt);
+            return {
+                left: px,
+                right: px + INLINE_PW,
+                top: py,
+                bottom: py + INLINE_PH,
+                cx: px + INLINE_PW / 2,
+                cy: py + 8.5 // sejajar sisi tegak segi lima (0..12)
+            };
+        }
+
+        function findFreeInlinePosition(anchorBox, side, gap) {
+            var px = (side === 'right')
+                ? (anchorBox.right + gap)
+                : (anchorBox.left - gap - INLINE_PW);
+
+            if (side === 'right' && px + INLINE_PW > pelZoneRight) {
+                px = Math.max(anchorBox.right + 10, pelZoneRight - INLINE_PW);
+            }
+            if (side === 'left' && px < pelZoneLeft) {
+                px = Math.min(anchorBox.left - INLINE_PW - 10, pelZoneLeft);
+            }
+
+            var basePy = anchorBox.cy - 8.5;
+            var dyOffsets = [0, -14, 14, -24, 24, -34, 34];
+            var minPy = theadBottom + 2;
+            var maxPy = Math.max(minPy, wrapRect.height - INLINE_PH - 2);
+
+            var bestPy = Math.max(minPy, Math.min(maxPy, basePy));
+            for (var d = 0; d < dyOffsets.length; d++) {
+                var candPy = Math.max(minPy, Math.min(maxPy, basePy + dyOffsets[d]));
+                var candBox = {
+                    left: px - 2,
+                    right: px + INLINE_PW + 2,
+                    top: candPy - 2,
+                    bottom: candPy + INLINE_PH + 2
+                };
+                var hit = false;
+                for (var sIdx = 0; sIdx < allShapeBoxes.length; sIdx++) {
+                    if (boxesOverlap(candBox, allShapeBoxes[sIdx])) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) {
+                    bestPy = candPy;
+                    break;
+                }
+            }
+
+            return { px: px, py: bestPy };
+        }
+
+        function appendArrowPath(pts) {
+            if (pts.length < 2) return;
+            registerPolylineLanes(pts);
+
+            var dParts = ['M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1)];
+            for (var k = 1; k < pts.length; k++) {
+                dParts.push('L ' + pts[k].x.toFixed(1) + ' ' + pts[k].y.toFixed(1));
+            }
+
+            var path = document.createElementNS(svgNS, 'path');
+            path.setAttribute('d', dParts.join(' '));
+            path.setAttribute('stroke', '#000000');
+            path.setAttribute('stroke-width', '1.15');
+            path.setAttribute('stroke-linejoin', 'miter');
+            path.setAttribute('fill', 'none');
+            path.setAttribute('marker-end', 'url(#arrowhead-' + p + ')');
+            svg.appendChild(path);
         }
 
         function claimEntryOffset(nodeId, side) {
@@ -2358,6 +2668,104 @@ function drawConnectors(skipRezoom) {
             if (count === 0) return 0;
             var mag = Math.min(5, Math.ceil(count / 2) * 3.5);
             return (count % 2 === 1 ? 1 : -1) * mag;
+        }
+
+        function drawInlineOutgoing(curEl, link, preferredSide) {
+            if (!curEl || !link) return;
+            var b = getBox(curEl);
+            var spaceRight = pelZoneRight - b.right;
+            var spaceLeft = b.left - pelZoneLeft;
+            var minNeed = INLINE_PW + 14;
+
+            var side = preferredSide;
+            if (side === 'right' && spaceRight < minNeed && spaceLeft >= minNeed) side = 'left';
+            else if (side === 'left' && spaceLeft < minNeed && spaceRight >= minNeed) side = 'right';
+            else if (side !== 'left' && side !== 'right') {
+                side = (spaceRight >= minNeed || spaceRight >= spaceLeft) ? 'right' : 'left';
+            }
+
+            var avail = (side === 'right') ? spaceRight : spaceLeft;
+            var idealGap = link.label ? Math.max(24, link.label.length * 4.8 + 10) : 18;
+            var gap = Math.max(12, Math.min(idealGap, avail - INLINE_PW - 2));
+
+            var pos = findFreeInlinePosition(b, side, gap);
+            var pBox = drawInlinePentagon(pos.px, pos.py, link.code);
+
+            var startX = (side === 'right') ? b.right : b.left;
+            var endX = (side === 'right') ? pBox.left : pBox.right;
+            var pts;
+
+            if (Math.abs(pBox.cy - b.cy) < 1.5) {
+                pts = [
+                    { x: startX, y: b.cy },
+                    { x: endX, y: b.cy }
+                ];
+            } else {
+                var midX = (startX + endX) / 2;
+                pts = [
+                    { x: startX, y: b.cy },
+                    { x: midX, y: b.cy },
+                    { x: midX, y: pBox.cy },
+                    { x: endX, y: pBox.cy }
+                ];
+            }
+
+            appendArrowPath(pts);
+            markNodeSide(b.id, side);
+
+            if (link.label) {
+                placeInlineArrowLabel(link.label, startX, b.cy, endX, pBox.cy);
+            }
+        }
+
+        function drawInlineIncoming(targetEl, link) {
+            if (!targetEl || !link) return;
+            var b = getBox(targetEl);
+            var spaceRight = pelZoneRight - b.right;
+            var spaceLeft = b.left - pelZoneLeft;
+            var minNeed = INLINE_PW + 14;
+
+            var nodeUsed = usedNodeSides[b.id] || {};
+            var side = 'left';
+
+            if (!nodeUsed.left && spaceLeft >= minNeed) {
+                side = 'left';
+            } else if (!nodeUsed.right && spaceRight >= minNeed) {
+                side = 'right';
+            } else if (spaceLeft >= spaceRight) {
+                side = 'left';
+            } else {
+                side = 'right';
+            }
+
+            var avail = (side === 'right') ? spaceRight : spaceLeft;
+            var gap = Math.max(12, Math.min(18, avail - INLINE_PW - 2));
+
+            var pos = findFreeInlinePosition(b, side, gap);
+            var pBox = drawInlinePentagon(pos.px, pos.py, link.code);
+
+            var startX = (side === 'left') ? pBox.right : pBox.left;
+            var endX = (side === 'left') ? b.left : b.right;
+            var endY = b.cy + claimEntryOffset(b.id, side);
+            var pts;
+
+            if (Math.abs(pBox.cy - endY) < 1.5) {
+                pts = [
+                    { x: startX, y: endY },
+                    { x: endX, y: endY }
+                ];
+            } else {
+                var midX = (startX + endX) / 2;
+                pts = [
+                    { x: startX, y: pBox.cy },
+                    { x: midX, y: pBox.cy },
+                    { x: midX, y: endY },
+                    { x: endX, y: endY }
+                ];
+            }
+
+            appendArrowPath(pts);
+            markNodeSide(b.id, side);
         }
 
         function connectElements(el1, el2, opts) {
@@ -2522,21 +2930,18 @@ function drawConnectors(skipRezoom) {
 
             if (pts.length < 2) return;
 
-            registerPolylineLanes(pts);
+            appendArrowPath(pts);
 
-            var dParts = ['M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1)];
-            for (var k = 1; k < pts.length; k++) {
-                dParts.push('L ' + pts[k].x.toFixed(1) + ' ' + pts[k].y.toFixed(1));
-            }
+            // Catat sisi yang dipakai pada node asal & tujuan agar konektor inline memilih sisi bebas
+            var pStart = pts[0];
+            if (Math.abs(pStart.x - b1.right) < 2) markNodeSide(b1.id, 'right');
+            else if (Math.abs(pStart.x - b1.left) < 2) markNodeSide(b1.id, 'left');
+            else markNodeSide(b1.id, 'bottom');
 
-            var path = document.createElementNS(svgNS, 'path');
-            path.setAttribute('d', dParts.join(' '));
-            path.setAttribute('stroke', '#000000');
-            path.setAttribute('stroke-width', '1.15');
-            path.setAttribute('stroke-linejoin', 'miter');
-            path.setAttribute('fill', 'none');
-            path.setAttribute('marker-end', 'url(#arrowhead-' + p + ')');
-            svg.appendChild(path);
+            var pEnd = pts[pts.length - 1];
+            if (Math.abs(pEnd.x - b2.right) < 2) markNodeSide(b2.id, 'right');
+            else if (Math.abs(pEnd.x - b2.left) < 2) markNodeSide(b2.id, 'left');
+            else markNodeSide(b2.id, 'top');
 
             if (labelText) {
                 placeSmartLabel(labelText, pts, preferEndLabel);
@@ -2602,84 +3007,184 @@ function drawConnectors(skipRezoom) {
             return { p1: p1, p2: p2 };
         }
 
+        function chooseMixedDecisionPorts(curEl, elSame) {
+            var bc = getBox(curEl);
+            var bs = getBox(elSame);
+            var spaceRight = pelZoneRight - bc.right;
+            var spaceLeft = bc.left - pelZoneLeft;
+            var minNeed = INLINE_PW + 14;
+
+            var dx = bs.cx - bc.cx;
+            var dy = bs.cy - bc.cy;
+
+            if (Math.abs(dx) < 3 && dy > 0) {
+                // Cabang lokal tepat di bawah -> keluar bawah; cabang lintas halaman ke sisi paling lega
+                return {
+                    pSame: 'bottom',
+                    pInline: (spaceRight >= minNeed || spaceRight >= spaceLeft) ? 'right' : 'left'
+                };
+            }
+            if (Math.abs(dx) < 3 && dy <= 0) {
+                // Cabang lokal loopback ke atas
+                if (spaceLeft >= minNeed) return { pSame: 'right', pInline: 'left' };
+                return { pSame: 'left', pInline: 'right' };
+            }
+            if (dx > 0) {
+                // Cabang lokal di kanan
+                if (spaceLeft >= minNeed) return { pSame: 'right', pInline: 'left' };
+                return { pSame: 'bottom', pInline: 'right' };
+            }
+            // Cabang lokal di kiri
+            if (spaceRight >= minNeed) return { pSame: 'left', pInline: 'right' };
+            return { pSame: 'bottom', pInline: 'left' };
+        }
+
+        function findInlineLinkFor(fromIdx, branchNum) {
+            var list = plan.inlineByFrom[fromIdx] || [];
+            for (var x = 0; x < list.length; x++) {
+                if (list[x].branch === branchNum) return list[x];
+            }
+            return null;
+        }
+
         // 1. Panah dari Off-Page Connector MASUK -> langkah pertama halaman ini
         if (p > 0 && endIdx > startIdx) {
             var inEl = document.getElementById('offpage-in-' + p);
             var firstStepEl = document.getElementById('shape-' + startIdx);
-            connectElements(inEl, firstStepEl, { isAdjacent: true, exitPort: 'bottom' });
+            if (inEl && firstStepEl) {
+                connectElements(inEl, firstStepEl, { isAdjacent: true, exitPort: 'bottom' });
+            }
         }
 
-        // 2. Panah antar langkah pada halaman ini
+        // 2. Panah antar langkah & Off-Page Connector KELUAR pada halaman ini
         for (var i = startIdx; i < endIdx; i++) {
             var s = stepsList[i];
             var curEl = document.getElementById('shape-' + i);
-            if (!curEl) continue;
-
-            if (s.jenis === 'end') {
-                continue;
-            }
+            if (!curEl || s.jenis === 'end') continue;
 
             if (s.jenis === 'decision') {
-                var t1 = (s.target1 !== undefined && s.target1 !== '' && !isNaN(s.target1))
+                var t1 = (s.target1 !== undefined && String(s.target1).trim() !== '' && !isNaN(s.target1))
                     ? parseInt(s.target1, 10) - 1
                     : (i + 1);
                 var lbl1 = (s.q1 && s.q1.trim()) ? s.q1.trim() : 'Ya';
 
-                var t2 = (s.target2 !== undefined && s.target2 !== '' && !isNaN(s.target2))
+                var t2 = (s.target2 !== undefined && String(s.target2).trim() !== '' && !isNaN(s.target2))
                     ? parseInt(s.target2, 10) - 1
                     : Math.max(0, i - 1);
                 var lbl2 = (s.q2 && s.q2.trim()) ? s.q2.trim() : 'Tidak';
 
+                var primaryOut = plan.primaryByBreak[p] || null;
                 var el1 = null;
                 if (t1 >= startIdx && t1 < endIdx && t1 !== i) {
                     el1 = document.getElementById('shape-' + t1);
-                } else if (i === endIdx - 1 && t1 >= endIdx && p < pages.length - 1) {
+                } else if (primaryOut && primaryOut.fromIdx === i && primaryOut.branch === 1) {
                     el1 = document.getElementById('offpage-out-' + p);
                 }
+                var inLink1 = el1 ? null : findInlineLinkFor(i, 1);
 
                 var el2 = null;
-                if (t2 >= startIdx && t2 < endIdx && t2 !== i) {
+                if (t2 >= startIdx && t2 < endIdx && t2 !== i && t2 !== t1) {
                     el2 = document.getElementById('shape-' + t2);
-                } else if (i === endIdx - 1 && t2 >= endIdx && p < pages.length - 1) {
+                } else if (primaryOut && primaryOut.fromIdx === i && primaryOut.branch === 2) {
                     el2 = document.getElementById('offpage-out-' + p);
                 }
+                var inLink2 = el2 ? null : findInlineLinkFor(i, 2);
 
                 var isAdj1 = (t1 === i + 1) || (el1 && el1.id === 'offpage-out-' + p);
                 var isAdj2 = (t2 === i + 1) || (el2 && el2.id === 'offpage-out-' + p);
-                var ports = chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2);
 
-                if (el1) {
+                if (el1 && el2) {
+                    // Kedua cabang berada pada halaman ini (atau batas primer)
+                    var ports = chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2);
                     connectElements(curEl, el1, {
                         isAdjacent: isAdj1,
                         label: lbl1,
                         exitPort: ports.p1,
                         preferEndLabel: false
                     });
-                }
-
-                if (el2) {
                     connectElements(curEl, el2, {
                         isAdjacent: isAdj2,
                         label: lbl2,
                         exitPort: ports.p2,
                         preferEndLabel: true
                     });
+                } else if (el1 && inLink2) {
+                    // Cabang 1 lokal, Cabang 2 lintas halaman (Segi Lima Inline)
+                    var mix1 = chooseMixedDecisionPorts(curEl, el1);
+                    connectElements(curEl, el1, {
+                        isAdjacent: isAdj1,
+                        label: lbl1,
+                        exitPort: mix1.pSame,
+                        preferEndLabel: false
+                    });
+                    drawInlineOutgoing(curEl, inLink2, mix1.pInline);
+                } else if (inLink1 && el2) {
+                    // Cabang 1 lintas halaman (Segi Lima Inline), Cabang 2 lokal
+                    var mix2 = chooseMixedDecisionPorts(curEl, el2);
+                    connectElements(curEl, el2, {
+                        isAdjacent: isAdj2,
+                        label: lbl2,
+                        exitPort: mix2.pSame,
+                        preferEndLabel: false
+                    });
+                    drawInlineOutgoing(curEl, inLink1, mix2.pInline);
+                } else if (inLink1 && inLink2) {
+                    // Kedua cabang lintas halaman -> pisahkan ke kanan dan kiri
+                    var bcBoth = getBox(curEl);
+                    var canR = (pelZoneRight - bcBoth.right) >= (INLINE_PW + 14);
+                    var canL = (bcBoth.left - pelZoneLeft) >= (INLINE_PW + 14);
+                    if (canR && canL) {
+                        drawInlineOutgoing(curEl, inLink1, 'right');
+                        drawInlineOutgoing(curEl, inLink2, 'left');
+                    } else if (canR) {
+                        drawInlineOutgoing(curEl, inLink1, 'right');
+                        drawInlineOutgoing(curEl, inLink2, 'right');
+                    } else {
+                        drawInlineOutgoing(curEl, inLink1, 'left');
+                        drawInlineOutgoing(curEl, inLink2, 'left');
+                    }
+                } else if (el1) {
+                    connectElements(curEl, el1, { isAdjacent: isAdj1, label: lbl1, preferEndLabel: false });
+                } else if (el2) {
+                    connectElements(curEl, el2, { isAdjacent: isAdj2, label: lbl2, preferEndLabel: false });
+                } else if (inLink1) {
+                    drawInlineOutgoing(curEl, inLink1, 'right');
+                } else if (inLink2) {
+                    drawInlineOutgoing(curEl, inLink2, 'right');
                 }
             } else {
+                // Langkah KOTAK (process) atau Terminator Mulai (start)
                 var nextIdx = i + 1;
                 if (s.jenis === 'process' && s.nextTarget !== undefined && String(s.nextTarget).trim() !== '' && !isNaN(s.nextTarget)) {
                     nextIdx = parseInt(s.nextTarget, 10) - 1;
                 }
 
+                var primaryStepOut = plan.primaryByBreak[p] || null;
                 if (nextIdx >= startIdx && nextIdx < endIdx && nextIdx !== i) {
                     connectElements(curEl, document.getElementById('shape-' + nextIdx), {
                         isAdjacent: (nextIdx === i + 1)
                     });
-                } else if (i === endIdx - 1 && nextIdx >= endIdx && p < pages.length - 1) {
-                    connectElements(curEl, document.getElementById('offpage-out-' + p), {
-                        isAdjacent: true,
-                        exitPort: 'bottom'
-                    });
+                } else if (primaryStepOut && primaryStepOut.fromIdx === i && primaryStepOut.branch === 0) {
+                    var outEl = document.getElementById('offpage-out-' + p);
+                    if (outEl) {
+                        connectElements(curEl, outEl, { isAdjacent: true, exitPort: 'bottom' });
+                    }
+                } else {
+                    var procInline = findInlineLinkFor(i, 0);
+                    if (procInline) {
+                        drawInlineOutgoing(curEl, procInline, 'right');
+                    }
+                }
+            }
+        }
+
+        // 3. Off-Page Connector INLINE MASUK dari halaman lain menuju langkah pada halaman ini
+        for (var il = 0; il < plan.inlineLinks.length; il++) {
+            var incLink = plan.inlineLinks[il];
+            if (incLink.toPage === p) {
+                var targetEl = document.getElementById('shape-' + incLink.toIdx);
+                if (targetEl) {
+                    drawInlineIncoming(targetEl, incLink);
                 }
             }
         }

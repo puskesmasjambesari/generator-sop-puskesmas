@@ -840,6 +840,7 @@ async function runAISOPAssistant() {
 
         var resp = await fetch(workerUrl, {
             method: 'POST',
+            referrerPolicy: 'no-referrer-when-downgrade',
             headers: headers,
             body: JSON.stringify(bodyPayload)
         });

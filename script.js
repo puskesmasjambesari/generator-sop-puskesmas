@@ -956,6 +956,90 @@ async function runAISOPAssistant() {
 // ==========================================================================
 
 function escapeHtml(str) {
+    // Pemenggalan suku kata Bahasa Indonesia (EYD V) dengan soft hyphen (\u00AD)
+function hyphenateIndoWord(word) {
+    if (!word || word.length < 5) return word;
+    if (word === word.toUpperCase() && word.length <= 6) return word;
+
+    var lower = word.toLowerCase();
+    var vowels = 'aiueo';
+    var digraphs = ['ng', 'ny', 'kh', 'sy'];
+    var clusters = ['pr', 'tr', 'kr', 'br', 'dr', 'gr', 'fr', 'pl', 'kl', 'bl', 'fl', 'gl', 'sl', 'sp', 'st', 'sk', 'sw', 'sy', 'str', 'spr', 'skr'];
+    var diphthongs = ['ai', 'au', 'oi', 'ei'];
+
+    var units = [];
+    for (var i = 0; i < word.length; i++) {
+        var pair = lower.slice(i, i + 2);
+        if (digraphs.indexOf(pair) !== -1) {
+            units.push({ text: word.slice(i, i + 2), low: pair, isV: false });
+            i++;
+        } else {
+            var ch = word.charAt(i);
+            var lowCh = lower.charAt(i);
+            units.push({ text: ch, low: lowCh, isV: vowels.indexOf(lowCh) !== -1 });
+        }
+    }
+
+    var vIdx = [];
+    for (var u = 0; u < units.length; u++) {
+        if (units[u].isV) vIdx.push(u);
+    }
+    if (vIdx.length < 2) return word;
+
+    var breaks = {};
+    for (var k = 0; k < vIdx.length - 1; k++) {
+        var a = vIdx[k];
+        var b = vIdx[k + 1];
+        var consCount = b - a - 1;
+
+        if (consCount === 0) {
+            var vPair = units[a].low + units[b].low;
+            if (diphthongs.indexOf(vPair) === -1) breaks[b] = true;
+        } else if (consCount === 1) {
+            breaks[a + 1] = true;
+        } else if (consCount === 2) {
+            breaks[a + 2] = true;
+        } else {
+            var tailCluster = '';
+            for (var t = a + 2; t < b; t++) tailCluster += units[t].low;
+            breaks[clusters.indexOf(tailCluster) !== -1 ? (a + 2) : (a + 3)] = true;
+        }
+    }
+
+    var syllables = [];
+    var cur = '';
+    for (var m = 0; m < units.length; m++) {
+        if (breaks[m] && cur) {
+            syllables.push(cur);
+            cur = '';
+        }
+        cur += units[m].text;
+    }
+    if (cur) syllables.push(cur);
+    if (syllables.length < 2) return word;
+
+    // Sisipkan soft hyphen hanya jika sisi kiri & kanan minimal 2 huruf (anti huruf tunggal menggantung)
+    var out = syllables[0];
+    var leftLen = syllables[0].length;
+    var totalLen = word.length;
+    for (var s = 1; s < syllables.length; s++) {
+        var rightLen = totalLen - leftLen;
+        if (leftLen >= 2 && rightLen >= 2) {
+            out += '\u00AD';
+        }
+        out += syllables[s];
+        leftLen += syllables[s].length;
+    }
+    return out;
+}
+
+function formatHeaderLabel(text) {
+    var hyphenated = String(text === undefined || text === null ? '' : text)
+        .replace(/[A-Za-zÀ-ÿ]+/g, function (w) {
+            return hyphenateIndoWord(w);
+        });
+    return escapeHtml(hyphenated);
+}
     return String(str === undefined || str === null ? '' : str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -1409,23 +1493,23 @@ function buildHeaderPageOne(data) {
 function buildTableHeadHtml() {
     var activeActors = pelaksanaList.length ? pelaksanaList : ['Pelaksana'];
     var pelaksanaTh = activeActors.map(function (name) {
-        return '<th>' + escapeHtml(name) + '</th>';
+        return '<th>' + formatHeaderLabel(name) + '</th>';
     }).join('');
 
     return buildColgroupHtml() +
         '<thead>' +
             '<tr>' +
                 '<th rowspan="2">No</th>' +
-                '<th rowspan="2">Uraian Kegiatan</th>' +
-                '<th colspan="' + activeActors.length + '">Pelaksana</th>' +
+                '<th rowspan="2">' + formatHeaderLabel('Uraian Kegiatan') + '</th>' +
+                '<th colspan="' + activeActors.length + '">' + formatHeaderLabel('Pelaksana') + '</th>' +
                 '<th colspan="3">Mutu Baku</th>' +
-                '<th rowspan="2">Keterangan</th>' +
+                '<th rowspan="2">' + formatHeaderLabel('Keterangan') + '</th>' +
             '</tr>' +
             '<tr>' +
                 pelaksanaTh +
-                '<th>Kelengkapan</th>' +
-                '<th>Waktu</th>' +
-                '<th>Output</th>' +
+                '<th>' + formatHeaderLabel('Kelengkapan') + '</th>' +
+                '<th>' + formatHeaderLabel('Waktu') + '</th>' +
+                '<th>' + formatHeaderLabel('Output') + '</th>' +
             '</tr>' +
         '</thead>';
 }

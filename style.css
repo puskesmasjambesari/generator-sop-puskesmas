@@ -2,6 +2,8 @@
     --primary: #0f172a;
     --brand: #2563eb;
     --brand-hover: #1d4ed8;
+    --ai: #7c3aed;
+    --ai-hover: #6d28d9;
     --bg: #f8fafc;
     --card: #ffffff;
     --border: #e2e8f0;
@@ -167,6 +169,20 @@ body {
     color: var(--brand);
 }
 
+.btn-ai {
+    background: linear-gradient(135deg, var(--ai), #4f46e5);
+    color: #ffffff;
+}
+
+.btn-ai:hover {
+    background: linear-gradient(135deg, var(--ai-hover), #4338ca);
+}
+
+.btn-ai:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
 .btn-nav-action {
     width: auto !important;
     margin-top: 0 !important;
@@ -296,7 +312,7 @@ input:focus, select:focus, textarea:focus {
     background: #f8fafc;
 }
 
-/* RADIO LEMBAR HISTORIS */
+/* RADIO GROUP */
 .radio-group {
     display: flex;
     gap: 14px;
@@ -403,6 +419,196 @@ input:focus, select:focus, textarea:focus {
     margin-top: 6px;
 }
 
+/* MODAL ASISTEN AI */
+.ai-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(2px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 999;
+    padding: 1rem;
+}
+
+.ai-modal-overlay.open {
+    display: flex;
+}
+
+.ai-modal {
+    background: #ffffff;
+    width: 100%;
+    max-width: 680px;
+    max-height: 92vh;
+    border-radius: 14px;
+    box-shadow: 0 24px 50px rgba(15, 23, 42, 0.3);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.ai-modal-header {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    padding: 1rem 1.25rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.ai-modal-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ai-modal-title-wrap i {
+    font-size: 1.45rem;
+}
+
+.ai-modal-title-wrap h3 {
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.ai-modal-title-wrap span {
+    font-size: 0.74rem;
+    opacity: 0.9;
+}
+
+.ai-close-btn {
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+    border: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    font-size: 1.3rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.ai-close-btn:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
+.ai-modal-body {
+    padding: 1.15rem 1.25rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.ai-config-details {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.65rem 0.85rem;
+}
+
+.ai-config-details summary {
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--primary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ai-config-grid {
+    margin-top: 0.65rem;
+}
+
+.ai-mode-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.ai-mode-btn {
+    padding: 0.6rem 0.8rem;
+    border-radius: 8px;
+    border: 1.5px solid var(--border);
+    background: #f8fafc;
+    color: var(--text);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+}
+
+.ai-mode-btn.active {
+    border-color: var(--ai);
+    background: #f5f3ff;
+    color: var(--ai);
+}
+
+.ai-quick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ai-chip {
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 0.72rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.ai-chip:hover {
+    background: #ede9fe;
+    border-color: #a78bfa;
+    color: #5b21b6;
+}
+
+.ai-status-box {
+    padding: 0.7rem 0.85rem;
+    border-radius: 8px;
+    font-size: 0.79rem;
+    line-height: 1.4;
+}
+
+.ai-status-loading {
+    background: #eff6ff;
+    border: 1px solid #93c5fd;
+    color: #1e40af;
+}
+
+.ai-status-success {
+    background: #ecfdf5;
+    border: 1px solid #6ee7b7;
+    color: #065f46;
+}
+
+.ai-status-error {
+    background: #fef2f2;
+    border: 1px solid #fca5a5;
+    color: #991b1b;
+}
+
+.ai-modal-footer {
+    padding: 0.85rem 1.25rem;
+    background: #f8fafc;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
 /* AREA PREVIEW */
 .preview-area {
     display: flex;
@@ -448,7 +654,7 @@ input:focus, select:focus, textarea:focus {
     z-index: 2;
 }
 
-/* KOP IDENTITAS SOP (HALAMAN 1 — MATRIKS RESMI PERMENPANRB 35/2012, FONT SERAGAM) */
+/* KOP IDENTITAS SOP (HALAMAN 1 — MATRIKS RESMI PERMENPANRB 35/2012, LOGO 24mm & TTD 16mm) */
 .sop-header-table {
     width: 100%;
     border-collapse: collapse;
@@ -643,22 +849,10 @@ input:focus, select:focus, textarea:focus {
     font-weight: 600;
 }
 
-.col-uraian {
-    text-align: left;
-}
-
-.col-mutu {
-    text-align: left;
-}
-
-.col-waktu {
-    text-align: center;
-}
-
-.col-ket {
-    text-align: left;
-    white-space: pre-line;
-}
+.col-uraian { text-align: left; }
+.col-mutu { text-align: left; }
+.col-waktu { text-align: center; }
+.col-ket { text-align: left; white-space: pre-line; }
 
 /* TABEL LEMBAR HISTORIS PERUBAHAN */
 .historis-section {
@@ -707,6 +901,98 @@ input:focus, select:focus, textarea:focus {
     height: 28px;
 }
 
+/* HALAMAN DAFTAR TILIK (STANDAR AKREDITASI PUSKESMAS) */
+.tilik-info-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    margin-top: -1px;
+    margin-bottom: 6px;
+}
+
+.tilik-info-table td {
+    border: 1px solid #000;
+    padding: 3px 6px;
+    font-size: var(--sop-meta-size);
+    line-height: 1.2;
+    vertical-align: middle;
+}
+
+.tilik-info-lbl {
+    background: #f0f0f0;
+    font-weight: bold;
+    width: 22%;
+}
+
+.tilik-info-val {
+    width: 28%;
+}
+
+.tilik-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    margin: 0;
+}
+
+.tilik-table th,
+.tilik-table td {
+    border: 1px solid #000;
+    padding: 4px 5px;
+    font-size: var(--sop-font-size);
+    line-height: 1.2;
+    vertical-align: middle;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.tilik-table th {
+    background: #e6e6e6;
+    text-align: center;
+    font-weight: bold;
+    font-size: var(--sop-th-size);
+}
+
+.tilik-table tbody tr td {
+    min-height: 26px;
+}
+
+.tilik-sum-row td {
+    font-weight: bold;
+    background: #f8fafc;
+}
+
+.tilik-footer-block {
+    margin-top: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+    font-size: var(--sop-font-size);
+    line-height: 1.3;
+}
+
+.tilik-cr-box {
+    flex: 1.15;
+    border: 1px solid #000;
+    padding: 6px 8px;
+}
+
+.tilik-cr-title {
+    font-weight: bold;
+    margin-bottom: 4px;
+}
+
+.tilik-cr-formula {
+    line-height: 1.45;
+}
+
+.tilik-sign-box {
+    flex: 0.85;
+    text-align: center;
+    padding-top: 2px;
+}
+
 /* OVERLAY SVG PANAH (MENEMPEL TEPAT PADA .sop-table-wrap) */
 .connectorSvgOverlay {
     position: absolute;
@@ -741,7 +1027,8 @@ body.is-landscape .sig-space {
 
     .no-print,
     .navbar,
-    .sidebar {
+    .sidebar,
+    .ai-modal-overlay {
         display: none !important;
     }
 

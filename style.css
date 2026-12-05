@@ -832,6 +832,7 @@ input:focus, select:focus, textarea:focus {
     white-space: normal;
 }
 
+/* Pemenggalan suku kata otomatis (soft hyphen) pada kepala tabel */
 .sop-table th {
     background: #e6e6e6;
     text-align: center;

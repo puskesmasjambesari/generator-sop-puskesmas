@@ -1,9 +1,9 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.7)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.9)
 // Standar PermenPANRB No. 35/2012
 // - Semua fitur & struktur CSV v4.0 dipertahankan 100% utuh (tanpa unsur baru di CSV)
-// - Perbaikan scroll horizontal mode Landscape (sisi kiri tampil penuh)
-// - Opsi Zoom Preview: Fit Lebar, 75%, 85%, 100% (Default 100%)
+// - Pemenggalan suku kata otomatis Bahasa Indonesia (soft hyphen) pada header tabel
+// - Perbaikan scroll horizontal mode Landscape + Zoom (Fit Lebar, 75%, 85%, 100%)
 // - Daftar Tilik otomatis dari stepsList & Asisten AI Gemini 3.5 Flash Lite
 // ==========================================================================
 
@@ -952,11 +952,18 @@ async function runAISOPAssistant() {
 }
 
 // ==========================================================================
-// UTILITAS TEKS & TANGGAL
+// UTILITAS TEKS, PEMENGGALAN SUKU KATA BAHASA INDONESIA (EYD V), & TANGGAL
 // ==========================================================================
 
 function escapeHtml(str) {
-    // Pemenggalan suku kata Bahasa Indonesia (EYD V) dengan soft hyphen (\u00AD)
+    return String(str === undefined || str === null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+// Pemenggalan suku kata Bahasa Indonesia (EYD V) dengan soft hyphen (\u00AD)
 function hyphenateIndoWord(word) {
     if (!word || word.length < 5) return word;
     if (word === word.toUpperCase() && word.length <= 6) return word;
@@ -1039,12 +1046,6 @@ function formatHeaderLabel(text) {
             return hyphenateIndoWord(w);
         });
     return escapeHtml(hyphenated);
-}
-    return String(str === undefined || str === null ? '' : str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
 }
 
 function formatTanggalIndo(dateStr) {

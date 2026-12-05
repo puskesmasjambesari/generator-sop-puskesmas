@@ -1,9 +1,9 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.4)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.5)
 // Standar PermenPANRB No. 35/2012
-// - Fix: selector '.sop-table tbody' saat hitung paginasi halaman 1
-// - Fix: ukuran font 100% seragam di seluruh bagian dokumen (10/11/12 pt)
-// - Presisi panah & kompatibilitas Simpan/Upload CSV tetap dipertahankan utuh
+// - Semua fitur & struktur CSV v4.0 dipertahankan 100% utuh (tanpa unsur baru di CSV)
+// - Fitur Baru 1: Opsi Daftar Tilik otomatis dari stepsList (paginasi dinamis + CR)
+// - Fitur Baru 2: Asisten AI Gemini via Cloudflare Workers (Buat Baru & Revisi + Undo)
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -13,7 +13,7 @@ var PAPER_MODES = {
     'f4-landscape': { w: '330mm', h: '215mm', landscape: true,  label: 'F4 Landscape' }
 };
 
-// Ukuran font SERAGAM di seluruh bagian dokumen SOP (Identitas, Meta, Kepala Tabel, Langkah, & Historis)
+// Ukuran font SERAGAM di seluruh bagian dokumen SOP (Identitas, Meta, Kepala Tabel, Langkah, Historis, & Daftar Tilik)
 var FONT_PRESETS = {
     10: { body: '10pt', th: '10pt', meta: '10pt', title: '10pt', instansi: '10pt' },
     11: { body: '11pt', th: '11pt', meta: '11pt', title: '11pt', instansi: '11pt' },
@@ -31,6 +31,15 @@ var showHistoris = false;
 var historisList = [
     { yangDiubah: '', isiPerubahan: '', tglBerlaku: '' }
 ];
+
+// Opsi tampilan Daftar Tilik (murni UI toggle, TIDAK menambah unsur di CSV)
+var showDaftarTilik = false;
+
+// State Asisten AI (konfigurasi Worker disimpan di localStorage browser, TIDAK menyentuh CSV)
+var currentAIMode = 'create';
+var lastAISnapshot = null;
+var AI_STORAGE_URL_KEY = 'sop_builder_ai_worker_url';
+var AI_STORAGE_TOKEN_KEY = 'sop_builder_ai_worker_token';
 
 var dasarHukumList = [
     "Undang-Undang Nomor 17 Tahun 2023 tentang Kesehatan",
@@ -127,6 +136,7 @@ window.addEventListener('DOMContentLoaded', function () {
     syncNomorSOPFromParts(true);
     applyPaperModeStyles(currentPaperMode);
     applyFontPreset(currentFontSize);
+    loadAIConfig();
     renderTags();
     renderStepsBuilder();
     renderHistorisBuilder();
@@ -272,6 +282,11 @@ function handleLogoUpload(event) {
     reader.readAsDataURL(file);
 }
 
+function toggleDaftarTilik(isYes) {
+    showDaftarTilik = !!isYes;
+    updatePreview();
+}
+
 function printSOP() {
     updatePreview();
     requestAnimationFrame(function () {
@@ -284,7 +299,7 @@ function printSOP() {
 }
 
 // ==========================================================================
-// SIMPAN & UPLOAD DRAF SOP DALAM FORMAT CSV (100% KOMPATIBEL v4.0)
+// SIMPAN & UPLOAD DRAF SOP DALAM FORMAT CSV (100% UTUH — TANPA UNSUR BARU)
 // ==========================================================================
 
 function csvEscape(val) {
@@ -599,6 +614,288 @@ function uploadFromCSV(event) {
 }
 
 // ==========================================================================
+// ASISTEN AI GEMINI VIA CLOUDFLARE WORKERS (BUAT BARU & REVISI + UNDO)
+// ==========================================================================
+
+function loadAIConfig() {
+    try {
+        var savedUrl = localStorage.getItem(AI_STORAGE_URL_KEY) || '';
+        var savedToken = localStorage.getItem(AI_STORAGE_TOKEN_KEY) || '';
+        var urlEl = document.getElementById('inpAIWorkerUrl');
+        var tokEl = document.getElementById('inpAIWorkerToken');
+        var detailsEl = document.getElementById('aiConfigDetails');
+        if (urlEl) urlEl.value = savedUrl;
+        if (tokEl) tokEl.value = savedToken;
+        if (detailsEl && savedUrl) detailsEl.open = false;
+    } catch (e) {}
+}
+
+function saveAIConfig() {
+    try {
+        var urlVal = (document.getElementById('inpAIWorkerUrl').value || '').trim();
+        var tokVal = (document.getElementById('inpAIWorkerToken').value || '').trim();
+        localStorage.setItem(AI_STORAGE_URL_KEY, urlVal);
+        localStorage.setItem(AI_STORAGE_TOKEN_KEY, tokVal);
+    } catch (e) {}
+}
+
+function openAIModal() {
+    loadAIConfig();
+    setAIMode(currentAIMode);
+    var undoBtn = document.getElementById('btnUndoAI');
+    if (undoBtn) undoBtn.style.display = lastAISnapshot ? 'inline-flex' : 'none';
+    var overlay = document.getElementById('aiModalOverlay');
+    if (overlay) overlay.classList.add('open');
+}
+
+function closeAIModal() {
+    var overlay = document.getElementById('aiModalOverlay');
+    if (overlay) overlay.classList.remove('open');
+}
+
+function setAIMode(mode) {
+    currentAIMode = (mode === 'revise') ? 'revise' : 'create';
+    var btnCreate = document.getElementById('btnModeCreate');
+    var btnRevise = document.getElementById('btnModeRevise');
+    var lbl = document.getElementById('lblAIPrompt');
+    var ta = document.getElementById('inpAIPrompt');
+    var chipsEl = document.getElementById('aiQuickChips');
+
+    if (btnCreate) btnCreate.classList.toggle('active', currentAIMode === 'create');
+    if (btnRevise) btnRevise.classList.toggle('active', currentAIMode === 'revise');
+
+    if (currentAIMode === 'create') {
+        if (lbl) lbl.textContent = 'Permintaan Pembuatan SOP Baru Lengkap (Judul sampai Langkah Akhir)';
+        if (ta) ta.placeholder = 'Contoh: Buatkan SOP Pelayanan Pemeriksaan ANC Terpadu (10T) untuk Puskesmas sesuai ILP dengan pelaksana Bidan, Dokter, dan Petugas Lab, lengkapi keputusan rujukan bila ada faktor risiko.';
+        if (chipsEl) {
+            var createSamples = [
+                'Buatkan SOP Pelayanan Triase Gawat Darurat (IGD) Puskesmas dengan keputusan kasus gawat darurat/tidak.',
+                'Buatkan SOP Penemuan & Pengobatan Pasien TB Paru (Klaster 4 ILP) lengkap dengan investigasi kontak.',
+                'Buatkan SOP Pemberian Imunisasi Dasar Lengkap pada Bayi di Puskesmas sesuai prinsip keamanan vaksin.'
+            ];
+            chipsEl.innerHTML = createSamples.map(function (txt) {
+                return '<button type="button" class="ai-chip" onclick="fillAIPrompt(this.dataset.prompt)" data-prompt="' + escapeHtml(txt) + '">' + escapeHtml(txt.slice(0, 56)) + '…</button>';
+            }).join('');
+        }
+    } else {
+        if (lbl) lbl.textContent = 'Feedback / Instruksi Revisi terhadap SOP yang Sedang Dibuka';
+        if (ta) ta.placeholder = 'Contoh: Tambahkan langkah identifikasi pasien dan skrining alergi sebelum tindakan, perbarui dasar hukum ke regulasi terbaru, serta perbaiki percabangan keputusan agar lebih jelas.';
+        if (chipsEl) {
+            var reviseSamples = [
+                'Perbaiki tata bahasa semua langkah agar menggunakan kalimat kerja aktif dan sesuai PermenPANRB 35/2012.',
+                'Tambahkan langkah cuci tangan 6 langkah, identifikasi pasien, dan edukasi pasca tindakan secara runtut.',
+                'Perbarui Dasar Hukum ke regulasi kesehatan terbaru (UU 17/2023 & Permenkes 19/2024) serta lengkapi Mutu Baku.'
+            ];
+            chipsEl.innerHTML = reviseSamples.map(function (txt) {
+                return '<button type="button" class="ai-chip" onclick="fillAIPrompt(this.dataset.prompt)" data-prompt="' + escapeHtml(txt) + '">' + escapeHtml(txt.slice(0, 56)) + '…</button>';
+            }).join('');
+        }
+    }
+}
+
+function fillAIPrompt(text) {
+    var ta = document.getElementById('inpAIPrompt');
+    if (ta) {
+        ta.value = text;
+        ta.focus();
+    }
+}
+
+function showAIStatus(type, htmlMessage) {
+    var box = document.getElementById('aiStatusBox');
+    if (!box) return;
+    box.style.display = 'block';
+    box.className = 'ai-status-box ai-status-' + type;
+    box.innerHTML = htmlMessage;
+}
+
+function captureCurrentSOPState() {
+    return {
+        judul: document.getElementById('inpJudul').value,
+        dasarHukum: dasarHukumList.slice(),
+        keterkaitan: keterkaitanList.slice(),
+        peringatan: document.getElementById('inpPeringatan').value,
+        kualifikasi: document.getElementById('inpKualifikasi').value,
+        peralatan: document.getElementById('inpPeralatan').value,
+        pencatatan: document.getElementById('InpPencatatan').value,
+        pelaksana: pelaksanaList.slice(),
+        steps: stepsList.map(function (st) { return Object.assign({}, st); })
+    };
+}
+
+function applySOPState(stateObj) {
+    if (!stateObj || typeof stateObj !== 'object') return;
+
+    if (typeof stateObj.judul === 'string' && stateObj.judul.trim() !== '') {
+        document.getElementById('inpJudul').value = stateObj.judul.trim();
+    }
+    if (Array.isArray(stateObj.dasarHukum) && stateObj.dasarHukum.length > 0) {
+        dasarHukumList = stateObj.dasarHukum.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    }
+    if (Array.isArray(stateObj.keterkaitan) && stateObj.keterkaitan.length > 0) {
+        keterkaitanList = stateObj.keterkaitan.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    }
+    if (typeof stateObj.peringatan === 'string') {
+        document.getElementById('inpPeringatan').value = stateObj.peringatan.trim();
+    }
+    if (typeof stateObj.kualifikasi === 'string') {
+        document.getElementById('inpKualifikasi').value = stateObj.kualifikasi.trim();
+    }
+    if (typeof stateObj.peralatan === 'string') {
+        document.getElementById('inpPeralatan').value = stateObj.peralatan.trim();
+    }
+    if (typeof stateObj.pencatatan === 'string') {
+        document.getElementById('InpPencatatan').value = stateObj.pencatatan.trim();
+    }
+
+    if (Array.isArray(stateObj.pelaksana) && stateObj.pelaksana.length > 0) {
+        var uniqPel = [];
+        for (var p = 0; p < stateObj.pelaksana.length; p++) {
+            var nm = String(stateObj.pelaksana[p] || '').trim();
+            if (nm && uniqPel.indexOf(nm) === -1) uniqPel.push(nm);
+        }
+        if (uniqPel.length > 0) pelaksanaList = uniqPel;
+    }
+
+    if (Array.isArray(stateObj.steps) && stateObj.steps.length > 0) {
+        var total = stateObj.steps.length;
+        var validJenis = ['start', 'process', 'decision', 'end'];
+        var cleanedSteps = [];
+
+        function cleanTarget(val, selfNum) {
+            if (val === undefined || val === null || String(val).trim() === '') return '';
+            var num = parseInt(val, 10);
+            if (isNaN(num) || num < 1 || num > total || num === selfNum) return '';
+            return String(num);
+        }
+
+        for (var i = 0; i < total; i++) {
+            var raw = stateObj.steps[i] || {};
+            var pel = String(raw.pelaksana || '').trim();
+            if (!pel) {
+                pel = pelaksanaList[0] || 'Petugas';
+            } else if (pelaksanaList.indexOf(pel) === -1) {
+                pelaksanaList.push(pel);
+            }
+
+            var jns = String(raw.jenis || 'process').trim().toLowerCase();
+            if (validJenis.indexOf(jns) === -1) jns = 'process';
+            if (i === 0) jns = 'start';
+            if (i === total - 1 && jns === 'process') jns = 'end';
+
+            var selfNo = i + 1;
+            var nt = (jns === 'process') ? cleanTarget(raw.nextTarget, selfNo) : '';
+            if (nt === String(selfNo + 1)) nt = '';
+
+            cleanedSteps.push({
+                kegiatan: String(raw.kegiatan || '').trim() || ('Langkah kegiatan ' + selfNo),
+                pelaksana: pel,
+                jenis: jns,
+                kelengkapan: String(raw.kelengkapan || '').trim(),
+                waktu: String(raw.waktu || '').trim(),
+                output: String(raw.output || '').trim(),
+                keterangan: String(raw.keterangan || '').trim(),
+                nextTarget: nt,
+                q1: (jns === 'decision') ? String(raw.q1 || 'Ya').trim() : '',
+                target1: (jns === 'decision') ? cleanTarget(raw.target1, selfNo) : '',
+                q2: (jns === 'decision') ? String(raw.q2 || 'Tidak').trim() : '',
+                target2: (jns === 'decision') ? cleanTarget(raw.target2, selfNo) : ''
+            });
+        }
+        stepsList = cleanedSteps;
+    }
+
+    renderTags();
+    renderStepsBuilder();
+    updatePreview();
+    requestAnimationFrame(function () {
+        updatePreview();
+    });
+}
+
+function undoLastAIChange() {
+    if (!lastAISnapshot) return;
+    var snap = lastAISnapshot;
+    lastAISnapshot = null;
+    applySOPState(snap);
+    var undoBtn = document.getElementById('btnUndoAI');
+    if (undoBtn) undoBtn.style.display = 'none';
+    showAIStatus('success', '<i class="fa-solid fa-rotate-left"></i> Isian SOP berhasil dikembalikan ke kondisi sebelum revisi AI terakhir.');
+}
+
+async function runAISOPAssistant() {
+    var workerUrl = (document.getElementById('inpAIWorkerUrl').value || '').trim();
+    var workerToken = (document.getElementById('inpAIWorkerToken').value || '').trim();
+    var userPrompt = (document.getElementById('inpAIPrompt').value || '').trim();
+
+    if (!workerUrl) {
+        var detailsEl = document.getElementById('aiConfigDetails');
+        if (detailsEl) detailsEl.open = true;
+        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> Silakan isi <strong>URL Cloudflare Worker</strong> terlebih dahulu.');
+        return;
+    }
+
+    if (!userPrompt) {
+        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> Silakan tuliskan permintaan SOP baru atau feedback revisi terlebih dahulu.');
+        return;
+    }
+
+    saveAIConfig();
+
+    var btnRun = document.getElementById('btnRunAI');
+    if (btnRun) btnRun.disabled = true;
+    showAIStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> Menghubungi Gemini API melalui Cloudflare Workers… Mohon tunggu beberapa detik.');
+
+    try {
+        var headers = { 'Content-Type': 'application/json' };
+        if (workerToken) {
+            headers['X-App-Token'] = workerToken;
+        }
+
+        var bodyPayload = {
+            mode: currentAIMode,
+            prompt: userPrompt,
+            instansi: {
+                pemda: document.getElementById('cfgPemda').value,
+                dinas: document.getElementById('cfgDinas').value,
+                puskesmas: document.getElementById('cfgPuskesmas').value
+            },
+            currentSop: (currentAIMode === 'revise') ? captureCurrentSOPState() : null
+        };
+
+        var resp = await fetch(workerUrl, {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify(bodyPayload)
+        });
+
+        var result = await resp.json().catch(function () { return null; });
+        if (!resp.ok || !result || !result.ok || !result.data) {
+            var errMsg = (result && result.error) ? result.error : ('HTTP ' + resp.status + ' — Gagal memproses permintaan AI.');
+            throw new Error(errMsg);
+        }
+
+        // Simpan snapshot sebelum menerapkan hasil AI agar bisa di-Undo kapan saja
+        lastAISnapshot = captureCurrentSOPState();
+        applySOPState(result.data);
+
+        var undoBtn = document.getElementById('btnUndoAI');
+        if (undoBtn) undoBtn.style.display = 'inline-flex';
+
+        var summaryText = result.data.ringkasan ? ('<br><small>' + escapeHtml(result.data.ringkasan) + '</small>') : '';
+        var modelInfo = result.model ? (' (' + escapeHtml(result.model) + ')') : '';
+        showAIStatus(
+            'success',
+            '<i class="fa-solid fa-circle-check"></i> <strong>Berhasil diterapkan' + modelInfo + '!</strong> Seluruh komponen SOP &amp; bagan alir telah diperbarui.' + summaryText
+        );
+    } catch (err) {
+        showAIStatus('error', '<i class="fa-solid fa-circle-xmark"></i> <strong>Gagal:</strong> ' + escapeHtml(err.message || 'Tidak dapat terhubung ke Cloudflare Worker.'));
+    } finally {
+        if (btnRun) btnRun.disabled = false;
+    }
+}
+
+// ==========================================================================
 // UTILITAS TEKS & TANGGAL
 // ==========================================================================
 
@@ -899,7 +1196,7 @@ function renderStepsBuilder() {
 }
 
 // ==========================================================================
-// PEMBENTUK HTML SIMBOL SVG, IDENTITAS SOP, COLGROUP, BARIS, & HISTORIS
+// PEMBENTUK HTML SIMBOL SVG, IDENTITAS SOP, COLGROUP, BARIS, HISTORIS, & TILIK
 // ==========================================================================
 
 function getFormData() {
@@ -1167,6 +1464,202 @@ function buildHistorisTableHtml(isStandalone) {
 }
 
 // ==========================================================================
+// PEMBENTUK & PAGINASI OTOMATIS DAFTAR TILIK (MENGGUNAKAN stepsList LANGSUNG)
+// ==========================================================================
+
+function buildDaftarTilikHeaderHtml(data) {
+    var logoSrc = customLogoDataUrl || 'Lambang_Bondowoso.jpg';
+    return '<table class="sop-header-table">' +
+        '<tr>' +
+            '<td rowspan="4" class="logo-cell">' +
+                '<img src="' + logoSrc + '" alt="Logo Daerah" class="sop-logo-img" onerror="if(!this.dataset.tried){this.dataset.tried=1;this.src=\'Lambang_Bondowoso (1).jpg\';}else{this.style.visibility=\'hidden\';}" />' +
+                '<div class="instansi-text">' + escapeHtml(data.pemda) + '<br>' + escapeHtml(data.dinas) + '<br>' + escapeHtml(data.puskesmas) + '</div>' +
+            '</td>' +
+            '<td class="meta-lbl">DOKUMEN</td>' +
+            '<td class="meta-val nama-sop-val">DAFTAR TILIK SOP</td>' +
+        '</tr>' +
+        '<tr>' +
+            '<td class="meta-lbl">NAMA SOP</td>' +
+            '<td class="meta-val nama-sop-val">' + escapeHtml(data.judul) + '</td>' +
+        '</tr>' +
+        '<tr>' +
+            '<td class="meta-lbl">NOMOR SOP</td>' +
+            '<td class="meta-val">' + escapeHtml(data.formatNoSOP) + '</td>' +
+        '</tr>' +
+        '<tr>' +
+            '<td class="meta-lbl">TGL. EFEKTIF</td>' +
+            '<td class="meta-val">' + data.tglEfektif + '</td>' +
+        '</tr>' +
+    '</table>' +
+    '<table class="tilik-info-table">' +
+        '<tr>' +
+            '<td class="tilik-info-lbl">Unit / Layanan</td><td class="tilik-info-val"></td>' +
+            '<td class="tilik-info-lbl">Tanggal Pelaksanaan</td><td class="tilik-info-val"></td>' +
+        '</tr>' +
+        '<tr>' +
+            '<td class="tilik-info-lbl">Nama Petugas</td><td class="tilik-info-val"></td>' +
+            '<td class="tilik-info-lbl">Auditor / Observer</td><td class="tilik-info-val"></td>' +
+        '</tr>' +
+    '</table>';
+}
+
+function buildDaftarTilikHeadHtml() {
+    return '<colgroup>' +
+        '<col style="width: 6%">' +
+        '<col style="width: 64%">' +
+        '<col style="width: 9%">' +
+        '<col style="width: 10%">' +
+        '<col style="width: 11%">' +
+    '</colgroup>' +
+    '<thead>' +
+        '<tr>' +
+            '<th>No</th>' +
+            '<th>Langkah Kegiatan</th>' +
+            '<th>Ya</th>' +
+            '<th>Tidak</th>' +
+            '<th>Tidak Berlaku</th>' +
+        '</tr>' +
+    '</thead>';
+}
+
+function formatTilikStepText(stepObj) {
+    var txt = (stepObj && stepObj.kegiatan ? String(stepObj.kegiatan).trim() : '');
+    if (!txt) return '-';
+    var pel = (stepObj && stepObj.pelaksana ? String(stepObj.pelaksana).trim() : '');
+    if (txt.slice(-1) === '?') {
+        return escapeHtml(txt);
+    }
+    var lowerStart = txt.charAt(0).toLowerCase() + txt.slice(1);
+    if (lowerStart.slice(-1) === '.') {
+        lowerStart = lowerStart.slice(0, -1);
+    }
+    var aktor = pel ? ('petugas (' + pel + ')') : 'petugas';
+    return 'Apakah ' + escapeHtml(aktor) + ' ' + escapeHtml(lowerStart) + '?';
+}
+
+function buildDaftarTilikRowHtml(idx, stepObj) {
+    return '<tr>' +
+        '<td class="col-no">' + (idx + 1) + '</td>' +
+        '<td class="col-uraian">' + formatTilikStepText(stepObj) + '</td>' +
+        '<td></td>' +
+        '<td></td>' +
+        '<td></td>' +
+    '</tr>';
+}
+
+function buildDaftarTilikSumRowHtml() {
+    return '<tr class="tilik-sum-row">' +
+        '<td colspan="2" style="text-align:right;">Jumlah</td>' +
+        '<td></td>' +
+        '<td></td>' +
+        '<td></td>' +
+    '</tr>';
+}
+
+function buildDaftarTilikFooterHtml() {
+    return '<div class="tilik-footer-block">' +
+        '<div class="tilik-cr-box">' +
+            '<div class="tilik-cr-title">Compliance Rate (CR):</div>' +
+            '<div class="tilik-cr-formula">' +
+                'CR = [ &Sigma; Ya / (&Sigma; Ya + &Sigma; Tidak) ] &times; 100%<br>' +
+                'CR = ........................... %' +
+            '</div>' +
+        '</div>' +
+        '<div class="tilik-sign-box">' +
+            '<div>Bondowoso, .................................. 20......</div>' +
+            '<div style="font-weight:bold; margin-top:2px;">Pelaksana / Auditor</div>' +
+            '<div class="sig-space"></div>' +
+            '<div>( .......................................................... )</div>' +
+        '</div>' +
+    '</div>';
+}
+
+function appendDaftarTilikPages(container, data, startPageIdx) {
+    var addedPages = 0;
+    var cursor = 0;
+    var totalItems = stepsList.length;
+
+    while (cursor < totalItems || addedPages === 0) {
+        var tilikPage = document.createElement('div');
+        tilikPage.className = 'a4-page page-last';
+        tilikPage.setAttribute('data-page-idx', startPageIdx + addedPages);
+        tilikPage.setAttribute('data-has-flow', '0');
+
+        var headerHtml = (addedPages === 0) ? buildDaftarTilikHeaderHtml(data) : '';
+        tilikPage.innerHTML =
+            '<div class="page-body">' +
+                headerHtml +
+                '<table class="tilik-table">' +
+                    buildDaftarTilikHeadHtml() +
+                    '<tbody></tbody>' +
+                '</table>' +
+            '</div>';
+
+        container.appendChild(tilikPage);
+
+        var maxH = getPageMaxContentHeight(tilikPage);
+        var pageBody = tilikPage.querySelector('.page-body');
+        var tbody = tilikPage.querySelector('.tilik-table tbody');
+
+        if (totalItems === 0) {
+            tbody.insertAdjacentHTML('beforeend', '<tr><td colspan="5" style="text-align:center;">Belum ada langkah kegiatan SOP.</td></tr>');
+        } else {
+            var count = 0;
+            while (cursor < totalItems) {
+                tbody.insertAdjacentHTML('beforeend', buildDaftarTilikRowHtml(cursor, stepsList[cursor]));
+                if (pageBody.offsetHeight + 4 > maxH) {
+                    if (count === 0) {
+                        cursor++;
+                        count++;
+                        break;
+                    } else {
+                        tbody.removeChild(tbody.lastElementChild);
+                        break;
+                    }
+                }
+                cursor++;
+                count++;
+            }
+        }
+
+        // Jika seluruh langkah sudah masuk, tambahkan baris Jumlah & blok CR + Tanda Tangan
+        if (cursor >= totalItems) {
+            tbody.insertAdjacentHTML('beforeend', buildDaftarTilikSumRowHtml());
+            if (pageBody.offsetHeight > maxH) {
+                // Pindahkan baris terakhir + Jumlah ke halaman baru agar rapi
+                var sumRow = tbody.lastElementChild;
+                if (sumRow) sumRow.remove();
+                if (tbody.children.length > 1) {
+                    tbody.removeChild(tbody.lastElementChild);
+                    cursor--;
+                    addedPages++;
+                    continue;
+                }
+            }
+
+            pageBody.insertAdjacentHTML('beforeend', buildDaftarTilikFooterHtml());
+            if (pageBody.offsetHeight > maxH) {
+                var footEl = pageBody.querySelector('.tilik-footer-block');
+                if (footEl) footEl.remove();
+
+                addedPages++;
+                var signPage = document.createElement('div');
+                signPage.className = 'a4-page page-last';
+                signPage.setAttribute('data-page-idx', startPageIdx + addedPages);
+                signPage.setAttribute('data-has-flow', '0');
+                signPage.innerHTML = '<div class="page-body">' + buildDaftarTilikFooterHtml() + '</div>';
+                container.appendChild(signPage);
+            }
+        }
+
+        addedPages++;
+        if (addedPages > 20) break;
+    }
+
+    return addedPages;
+}
+
+// ==========================================================================
 // PAGINASI DINAMIS & PENGUNCIAN TINGGI BARIS ANTI-DRIFT CETAK PDF/PRINTER
 // ==========================================================================
 
@@ -1204,7 +1697,6 @@ function computeDynamicPageRanges(container, data) {
 
         var maxBodyHeight = getPageMaxContentHeight(tempPage);
         var pageBody = tempPage.querySelector('.page-body');
-        // FIX PENTING: targetkan langsung '.sop-table tbody' (bukan tbody milik tabel kop identitas!)
         var tbody = tempPage.querySelector('.sop-table tbody');
 
         if (pageIdx > 0) {
@@ -1341,7 +1833,7 @@ function stabilizeLastPageRowHeights(pageDiv) {
 }
 
 // ==========================================================================
-// RENDER PREVIEW MULTI-HALAMAN + LEMBAR HISTORIS OTOMATIS
+// RENDER PREVIEW MULTI-HALAMAN + LEMBAR HISTORIS + DAFTAR TILIK
 // ==========================================================================
 
 function updatePreview() {
@@ -1422,13 +1914,19 @@ function updatePreview() {
 
                 var histPage = document.createElement('div');
                 histPage.className = 'a4-page page-last';
-                histPage.setAttribute('data-page-idx', flowPagesCount);
+                histPage.setAttribute('data-page-idx', totalPages);
                 histPage.setAttribute('data-has-flow', '0');
                 histPage.innerHTML = '<div class="page-body">' + buildHistorisTableHtml(true) + '</div>';
                 container.appendChild(histPage);
-                totalPages = flowPagesCount + 1;
+                totalPages++;
             }
         }
+    }
+
+    // Sisipkan Halaman Daftar Tilik otomatis jika dipilih "Ya" (memakai stepsList yang sama)
+    if (showDaftarTilik) {
+        var tilikCount = appendDaftarTilikPages(container, data, totalPages);
+        totalPages += tilikCount;
     }
 
     var badgeEl = document.getElementById('pageSummaryBadge');

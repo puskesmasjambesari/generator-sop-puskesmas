@@ -838,7 +838,11 @@ input:focus, select:focus, textarea:focus {
     font-weight: bold;
     font-size: var(--sop-th-size);
     line-height: 1.16;
-    padding: 3px 2px;
+    padding: 3px 2.5px;
+    hyphens: manual;
+    -webkit-hyphens: manual;
+    word-break: normal;
+    overflow-wrap: break-word;
 }
 
 .sop-table tbody tr.step-row td {

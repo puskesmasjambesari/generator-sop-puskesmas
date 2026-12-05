@@ -7,7 +7,7 @@
     <link rel="icon" type="image/x-icon" href="generator.ico">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=4.6">
+    <link rel="stylesheet" href="style.css?v=4.7">
     <style id="dynamicPagePrintStyle">@page { size: 210mm 297mm; margin: 0; }</style>
 </head>
 <body>
@@ -42,6 +42,14 @@
                 <button type="button" class="offpage-btn active" data-offpage="none" onclick="setOffPageStyle('none')" title="Kosong (Sesuai Contoh Lampiran PermenPANRB 35/2012)">Kosong</button>
                 <button type="button" class="offpage-btn" data-offpage="number" onclick="setOffPageStyle('number')" title="Angka (1, 2, 3, dst)">1,2,3</button>
                 <button type="button" class="offpage-btn" data-offpage="letter" onclick="setOffPageStyle('letter')" title="Huruf (A, B, C, dst)">A,B,C</button>
+            </div>
+
+            <div class="paper-switcher" role="group" aria-label="Pilih Skala Zoom Preview">
+                <span class="switcher-label"><i class="fa-solid fa-magnifying-glass"></i> Zoom:</span>
+                <button type="button" class="zoom-btn" data-zoom="fit" onclick="setPreviewZoom('fit')">Fit Lebar</button>
+                <button type="button" class="zoom-btn" data-zoom="0.75" onclick="setPreviewZoom('0.75')">75%</button>
+                <button type="button" class="zoom-btn" data-zoom="0.85" onclick="setPreviewZoom('0.85')">85%</button>
+                <button type="button" class="zoom-btn active" data-zoom="1" onclick="setPreviewZoom('1')">100%</button>
             </div>
 
             <span class="badge" id="pageSummaryBadge">
@@ -235,9 +243,11 @@
             </div>
         </aside>
 
-        <!-- CONTAINER MULTI HALAMAN PREVIEW DINAMIS -->
-        <section class="preview-area" id="previewAreaContainer">
-            <!-- Halaman dirender secara dinamis -->
+        <!-- CONTAINER MULTI HALAMAN PREVIEW DINAMIS (ANTI-CLIP LANDSCAPE + ZOOM) -->
+        <section class="preview-area" id="previewViewport">
+            <div class="preview-pages-stage" id="previewAreaContainer">
+                <!-- Halaman dirender secara dinamis -->
+            </div>
         </section>
     </main>
 
@@ -293,6 +303,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=4.6"></script>
+    <script src="script.js?v=4.7"></script>
 </body>
 </html>

@@ -4,10 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SOP AP Builder Pro v4.0 by Anwar Hidayat</title>
-    <link rel="icon" type="image/x-icon" href="generator.ico">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=4.4">
+    <link rel="stylesheet" href="style.css?v=4.5">
     <style id="dynamicPagePrintStyle">@page { size: 210mm 297mm; margin: 0; }</style>
 </head>
 <body>
@@ -49,6 +48,9 @@
             </span>
 
             <div class="nav-file-actions">
+                <button type="button" class="btn btn-ai btn-nav-action" onclick="openAIModal()" title="Buat SOP baru atau revisi SOP aktif dengan AI Gemini">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> Asisten AI
+                </button>
                 <button type="button" class="btn btn-outline btn-nav-action" onclick="saveToCSV()" title="Simpan seluruh isian SOP ke berkas CSV">
                     <i class="fa-solid fa-floppy-disk"></i> Simpan CSV
                 </button>
@@ -65,11 +67,11 @@
 
     <main class="main-container">
         <aside class="sidebar no-print">
-            <!-- KARTU SIMPAN / MUAT CSV CEPAT -->
+            <!-- KARTU SIMPAN / MUAT CSV & AI CEPAT -->
             <div class="card">
-                <div class="card-header"><i class="fa-solid fa-database"></i> Manajemen Berkas Draf SOP (CSV)</div>
+                <div class="card-header"><i class="fa-solid fa-database"></i> Manajemen Berkas Draf SOP (CSV) &amp; AI</div>
                 <div class="card-body" style="padding: 0.85rem 1.1rem;">
-                    <div class="form-row">
+                    <div class="form-row" style="margin-bottom: 6px;">
                         <button type="button" class="btn btn-primary btn-sm" onclick="saveToCSV()">
                             <i class="fa-solid fa-floppy-disk"></i> Simpan (CSV)
                         </button>
@@ -77,7 +79,10 @@
                             <i class="fa-solid fa-upload"></i> Upload CSV
                         </button>
                     </div>
-                    <small class="help-text">Simpan seluruh isian formulir ke berkas CSV agar dapat dilanjutkan atau diedit kembali kapan saja.</small>
+                    <button type="button" class="btn btn-ai btn-sm" style="width:100%;" onclick="openAIModal()">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> Buat / Revisi SOP dengan AI Gemini
+                    </button>
+                    <small class="help-text">Simpan/muat draf dalam format CSV atau gunakan Asisten AI untuk menyusun dan merevisi SOP secara otomatis.</small>
                 </div>
             </div>
 
@@ -207,6 +212,23 @@
                         <div id="historisBuilderContainer"></div>
                     </div>
 
+                    <hr class="divider">
+                    <!-- OPSI DAFTAR TILIK (OTOMATIS DARI LANGKAH SOP, TANPA TAMBAHAN UNSUR CSV) -->
+                    <div class="form-group">
+                        <label class="section-label">10. Tampilkan Daftar Tilik (Otomatis dari Langkah SOP)</label>
+                        <div class="radio-group">
+                            <label class="radio-option">
+                                <input type="radio" name="optDaftarTilik" id="radTilikTidak" value="tidak" checked onchange="toggleDaftarTilik(false)">
+                                <span>Tidak</span>
+                            </label>
+                            <label class="radio-option">
+                                <input type="radio" name="optDaftarTilik" id="radTilikYa" value="ya" onchange="toggleDaftarTilik(true)">
+                                <span>Ya</span>
+                            </label>
+                        </div>
+                        <small class="help-text">Menggunakan langsung data langkah SOP yang sama (tanpa menambah elemen baru pada file CSV).</small>
+                    </div>
+
                     <button type="button" class="btn btn-success" onclick="printSOP()"><i class="fa-solid fa-print"></i> Cetak / Ekspor PDF</button>
                 </div>
             </div>
@@ -218,6 +240,73 @@
         </section>
     </main>
 
-    <script src="script.js?v=4.4"></script>
+    <!-- MODAL ASISTEN AI GEMINI (CLOUDFLARE WORKERS) -->
+    <div class="ai-modal-overlay no-print" id="aiModalOverlay" onclick="if(event.target===this) closeAIModal()">
+        <div class="ai-modal" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+            <div class="ai-modal-header">
+                <div class="ai-modal-title-wrap">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    <div>
+                        <h3 id="aiModalTitle">Asisten AI Penyusun &amp; Revisi SOP</h3>
+                        <span>Didukung Gemini API melalui Cloudflare Workers</span>
+                    </div>
+                </div>
+                <button type="button" class="ai-close-btn" onclick="closeAIModal()" aria-label="Tutup">&times;</button>
+            </div>
+
+            <div class="ai-modal-body">
+                <!-- Konfigurasi Endpoint Cloudflare Workers (disimpan di localStorage browser, bukan CSV) -->
+                <details class="ai-config-details" id="aiConfigDetails" open>
+                    <summary><i class="fa-solid fa-server"></i> Pengaturan Endpoint Cloudflare Workers</summary>
+                    <div class="ai-config-grid">
+                        <div class="form-group" style="margin-bottom: 6px;">
+                            <label>URL Cloudflare Worker</label>
+                            <input type="url" id="inpAIWorkerUrl" placeholder="https://sop-ai-worker.akun-anda.workers.dev" oninput="saveAIConfig()">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label>Token Akses Worker (Opsional — jika APP_TOKEN diaktifkan)</label>
+                            <input type="password" id="inpAIWorkerToken" placeholder="Kosongkan jika Worker tanpa token" oninput="saveAIConfig()">
+                        </div>
+                    </div>
+                </details>
+
+                <!-- Pilihan Mode AI -->
+                <div class="ai-mode-tabs">
+                    <button type="button" class="ai-mode-btn active" id="btnModeCreate" onclick="setAIMode('create')">
+                        <i class="fa-solid fa-file-circle-plus"></i> Buat SOP Baru Lengkap
+                    </button>
+                    <button type="button" class="ai-mode-btn" id="btnModeRevise" onclick="setAIMode('revise')">
+                        <i class="fa-solid fa-pen-ruler"></i> Revisi / Feedback SOP Aktif
+                    </button>
+                </div>
+
+                <!-- Input Permintaan / Feedback -->
+                <div class="form-group" style="margin-bottom: 8px;">
+                    <label id="lblAIPrompt">Permintaan Pembuatan SOP Baru</label>
+                    <textarea id="inpAIPrompt" rows="4" placeholder="Contoh: Buatkan SOP Pelayanan Pemeriksaan ANC Terpadu (10T) untuk Puskesmas sesuai ILP dengan pelaksana Bidan, Dokter, Petugas Laboratorium, dan Petugas Gizi, sertakan titik keputusan rujukan bila ditemukan faktor risiko tinggi."></textarea>
+                </div>
+
+                <!-- Contoh Cepat -->
+                <div class="ai-quick-chips" id="aiQuickChips"></div>
+
+                <!-- Kotak Status & Hasil -->
+                <div class="ai-status-box" id="aiStatusBox" style="display: none;"></div>
+            </div>
+
+            <div class="ai-modal-footer">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnUndoAI" style="display: none; width: auto;" onclick="undoLastAIChange()">
+                    <i class="fa-solid fa-rotate-left"></i> Batalkan Hasil AI Terakhir
+                </button>
+                <div style="display: flex; gap: 8px; margin-left: auto;">
+                    <button type="button" class="btn btn-ghost" style="width: auto;" onclick="closeAIModal()">Tutup</button>
+                    <button type="button" class="btn btn-ai" id="btnRunAI" style="width: auto;" onclick="runAISOPAssistant()">
+                        <i class="fa-solid fa-paper-plane"></i> Jalankan AI Gemini
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js?v=4.5"></script>
 </body>
 </html>

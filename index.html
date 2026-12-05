@@ -6,7 +6,7 @@
     <title>SOP AP Builder Pro v4.0 by Anwar Hidayat</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=4.5">
+    <link rel="stylesheet" href="style.css?v=4.6">
     <style id="dynamicPagePrintStyle">@page { size: 210mm 297mm; margin: 0; }</style>
 </head>
 <body>
@@ -248,28 +248,13 @@
                     <i class="fa-solid fa-wand-magic-sparkles"></i>
                     <div>
                         <h3 id="aiModalTitle">Asisten AI Penyusun &amp; Revisi SOP</h3>
-                        <span>Didukung Gemini API melalui Cloudflare Workers</span>
+                        <span>Didukung Gemini 3.5 Flash Lite melalui Cloudflare Workers</span>
                     </div>
                 </div>
                 <button type="button" class="ai-close-btn" onclick="closeAIModal()" aria-label="Tutup">&times;</button>
             </div>
 
             <div class="ai-modal-body">
-                <!-- Konfigurasi Endpoint Cloudflare Workers (disimpan di localStorage browser, bukan CSV) -->
-                <details class="ai-config-details" id="aiConfigDetails" open>
-                    <summary><i class="fa-solid fa-server"></i> Pengaturan Endpoint Cloudflare Workers</summary>
-                    <div class="ai-config-grid">
-                        <div class="form-group" style="margin-bottom: 6px;">
-                            <label>URL Cloudflare Worker</label>
-                            <input type="url" id="inpAIWorkerUrl" placeholder="https://sop-ai-worker.akun-anda.workers.dev" oninput="saveAIConfig()">
-                        </div>
-                        <div class="form-group" style="margin-bottom: 0;">
-                            <label>Token Akses Worker (Opsional — jika APP_TOKEN diaktifkan)</label>
-                            <input type="password" id="inpAIWorkerToken" placeholder="Kosongkan jika Worker tanpa token" oninput="saveAIConfig()">
-                        </div>
-                    </div>
-                </details>
-
                 <!-- Pilihan Mode AI -->
                 <div class="ai-mode-tabs">
                     <button type="button" class="ai-mode-btn active" id="btnModeCreate" onclick="setAIMode('create')">
@@ -307,6 +292,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=4.5"></script>
+    <script src="script.js?v=4.6"></script>
 </body>
 </html>

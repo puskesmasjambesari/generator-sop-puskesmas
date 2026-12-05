@@ -1,9 +1,10 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.6)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.7)
 // Standar PermenPANRB No. 35/2012
 // - Semua fitur & struktur CSV v4.0 dipertahankan 100% utuh (tanpa unsur baru di CSV)
-// - Daftar Tilik otomatis dari stepsList (paginasi dinamis + Compliance Rate)
-// - Asisten AI Gemini 3.5 Flash Lite via Cloudflare Workers (URL & Token tertanam)
+// - Perbaikan scroll horizontal mode Landscape (sisi kiri tampil penuh)
+// - Opsi Zoom Preview: Fit Lebar, 75%, 85%, 100% (Default 100%)
+// - Daftar Tilik otomatis dari stepsList & Asisten AI Gemini 3.5 Flash Lite
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -23,6 +24,7 @@ var FONT_PRESETS = {
 var currentPaperMode = 'a4-portrait';
 var currentFontSize = 11;
 var currentOffPageStyle = 'none'; // 'none' (PermenPANRB 35/2012), 'number' (1,2,3), 'letter' (A,B,C)
+var currentZoomMode = '1';        // 'fit', '0.75', '0.85', '1' (Default: 100%)
 var isManualNomorSOP = false;
 var customLogoDataUrl = '';
 var totalPages = 1;
@@ -149,16 +151,90 @@ window.addEventListener('DOMContentLoaded', function () {
 });
 
 window.addEventListener('resize', function () {
+    applyPreviewZoom();
     drawConnectors();
 });
 
 window.addEventListener('beforeprint', function () {
-    drawConnectors();
+    drawConnectors(true);
 });
 
 window.addEventListener('afterprint', function () {
-    drawConnectors();
+    var stage = document.getElementById('previewAreaContainer');
+    if (stage) stage.classList.remove('zoom-suspended');
+    drawConnectors(false);
 });
+
+// ==========================================================================
+// PENGATURAN ZOOM PREVIEW (FIT LEBAR, 75%, 85%, 100% — DEFAULT 100%)
+// ==========================================================================
+
+function wrapPageInZoomShell(pageEl) {
+    var shell = document.createElement('div');
+    shell.className = 'page-zoom-shell';
+    shell.appendChild(pageEl);
+    return shell;
+}
+
+function setPreviewZoom(mode) {
+    if (mode !== 'fit' && mode !== '0.75' && mode !== '0.85' && mode !== '1') return;
+    currentZoomMode = mode;
+
+    var buttons = document.querySelectorAll('.zoom-btn');
+    for (var i = 0; i < buttons.length; i++) {
+        buttons[i].classList.toggle('active', buttons[i].getAttribute('data-zoom') === mode);
+    }
+
+    applyPreviewZoom();
+
+    var viewport = document.getElementById('previewViewport');
+    if (viewport) viewport.scrollLeft = 0;
+}
+
+function applyPreviewZoom() {
+    var viewport = document.getElementById('previewViewport');
+    var stage = document.getElementById('previewAreaContainer');
+    if (!stage) return;
+
+    var shells = stage.querySelectorAll('.page-zoom-shell');
+    if (shells.length === 0) return;
+
+    var availW = 0;
+    if (viewport) {
+        var stageStyle = window.getComputedStyle(stage);
+        var padH = (parseFloat(stageStyle.paddingLeft) || 0) + (parseFloat(stageStyle.paddingRight) || 0);
+        availW = Math.max(200, viewport.clientWidth - padH - 4);
+    }
+
+    for (var i = 0; i < shells.length; i++) {
+        var shell = shells[i];
+        var pageEl = shell.querySelector('.a4-page');
+        if (!pageEl) continue;
+
+        // offsetWidth & offsetHeight selalu mengembalikan ukuran asli (unscaled) 1:1
+        var baseW = pageEl.offsetWidth;
+        var baseH = pageEl.offsetHeight;
+        if (!baseW || !baseH) continue;
+
+        var scale = 1;
+        if (currentZoomMode === 'fit' && availW > 0) {
+            scale = availW / baseW;
+            scale = Math.max(0.35, Math.min(1.25, scale));
+        } else {
+            scale = parseFloat(currentZoomMode) || 1;
+        }
+
+        if (Math.abs(scale - 1) < 0.002) {
+            pageEl.style.transform = '';
+            shell.style.width = baseW + 'px';
+            shell.style.height = baseH + 'px';
+        } else {
+            pageEl.style.transform = 'scale(' + scale.toFixed(4) + ')';
+            shell.style.width = Math.ceil(baseW * scale) + 'px';
+            shell.style.height = Math.ceil(baseH * scale) + 'px';
+        }
+    }
+}
 
 // ==========================================================================
 // PENGATURAN NOMOR SOP (OTOMATIS + MANUAL OVERRIDE)
@@ -216,6 +292,9 @@ function setPaperMode(modeKey) {
     }
 
     updatePreview();
+
+    var viewport = document.getElementById('previewViewport');
+    if (viewport) viewport.scrollLeft = 0;
 }
 
 function applyPaperModeStyles(modeKey) {
@@ -287,12 +366,14 @@ function toggleDaftarTilik(isYes) {
 }
 
 function printSOP() {
+    var stage = document.getElementById('previewAreaContainer');
     updatePreview();
     requestAnimationFrame(function () {
-        drawConnectors();
+        drawConnectors(true);
         requestAnimationFrame(function () {
-            drawConnectors();
             window.print();
+            if (stage) stage.classList.remove('zoom-suspended');
+            applyPreviewZoom();
         });
     });
 }
@@ -1570,7 +1651,7 @@ function appendDaftarTilikPages(container, data, startPageIdx) {
                 '</table>' +
             '</div>';
 
-        container.appendChild(tilikPage);
+        container.appendChild(wrapPageInZoomShell(tilikPage));
 
         var maxH = getPageMaxContentHeight(tilikPage);
         var pageBody = tilikPage.querySelector('.page-body');
@@ -1621,7 +1702,7 @@ function appendDaftarTilikPages(container, data, startPageIdx) {
                 signPage.setAttribute('data-page-idx', startPageIdx + addedPages);
                 signPage.setAttribute('data-has-flow', '0');
                 signPage.innerHTML = '<div class="page-body">' + buildDaftarTilikFooterHtml() + '</div>';
-                container.appendChild(signPage);
+                container.appendChild(wrapPageInZoomShell(signPage));
             }
         }
 
@@ -1806,16 +1887,21 @@ function stabilizeLastPageRowHeights(pageDiv) {
 }
 
 // ==========================================================================
-// RENDER PREVIEW MULTI-HALAMAN + LEMBAR HISTORIS + DAFTAR TILIK
+// RENDER PREVIEW MULTI-HALAMAN + LEMBAR HISTORIS + DAFTAR TILIK + ZOOM
 // ==========================================================================
 
 function updatePreview() {
     var data = getFormData();
     var container = document.getElementById('previewAreaContainer');
+    if (!container) return;
+
+    // Pastikan seluruh pengukuran layout berlangsung pada skala 1:1
+    container.classList.add('zoom-suspended');
     container.innerHTML = '';
 
     var pageRanges = computeDynamicPageRanges(container, data);
     var flowPagesCount = pageRanges.length;
+    var lastFlowPage = null;
 
     for (var pageIdx = 0; pageIdx < flowPagesCount; pageIdx++) {
         var range = pageRanges[pageIdx];
@@ -1863,7 +1949,8 @@ function updatePreview() {
                 '</div>' +
             '</div>';
 
-        container.appendChild(pageDiv);
+        container.appendChild(wrapPageInZoomShell(pageDiv));
+        lastFlowPage = pageDiv;
 
         if (isFullFlowPage) {
             balanceFullPageTableHeight(pageDiv);
@@ -1874,25 +1961,22 @@ function updatePreview() {
 
     // Sisipkan Tabel Lembar Historis jika dipilih "Ya"
     totalPages = flowPagesCount;
-    if (showHistoris) {
-        var lastFlowPage = container.lastElementChild;
-        if (lastFlowPage) {
-            var lastBody = lastFlowPage.querySelector('.page-body');
-            var maxH = getPageMaxContentHeight(lastFlowPage);
-            lastBody.insertAdjacentHTML('beforeend', buildHistorisTableHtml(false));
+    if (showHistoris && lastFlowPage) {
+        var lastBody = lastFlowPage.querySelector('.page-body');
+        var maxH = getPageMaxContentHeight(lastFlowPage);
+        lastBody.insertAdjacentHTML('beforeend', buildHistorisTableHtml(false));
 
-            if (lastBody.offsetHeight > maxH) {
-                var appended = lastBody.querySelector('.historis-section');
-                if (appended) appended.remove();
+        if (lastBody.offsetHeight > maxH) {
+            var appended = lastBody.querySelector('.historis-section');
+            if (appended) appended.remove();
 
-                var histPage = document.createElement('div');
-                histPage.className = 'a4-page page-last';
-                histPage.setAttribute('data-page-idx', totalPages);
-                histPage.setAttribute('data-has-flow', '0');
-                histPage.innerHTML = '<div class="page-body">' + buildHistorisTableHtml(true) + '</div>';
-                container.appendChild(histPage);
-                totalPages++;
-            }
+            var histPage = document.createElement('div');
+            histPage.className = 'a4-page page-last';
+            histPage.setAttribute('data-page-idx', totalPages);
+            histPage.setAttribute('data-has-flow', '0');
+            histPage.innerHTML = '<div class="page-body">' + buildHistorisTableHtml(true) + '</div>';
+            container.appendChild(wrapPageInZoomShell(histPage));
+            totalPages++;
         }
     }
 
@@ -1908,14 +1992,21 @@ function updatePreview() {
             ' Hal. (' + PAPER_MODES[currentPaperMode].label + ' • Arial ' + currentFontSize + ' pt)';
     }
 
-    requestAnimationFrame(drawConnectors);
+    // Gambar panah pada skala 1:1 lalu langsung terapkan zoom aktif tanpa flicker
+    drawConnectors(false);
+    requestAnimationFrame(function () {
+        drawConnectors(false);
+    });
 }
 
 // ==========================================================================
 // MESIN PANAH SVG PRESISI TERTAMBAT KE .sop-table-wrap (ANTI-DRIFT CETAK)
 // ==========================================================================
 
-function drawConnectors() {
+function drawConnectors(skipRezoom) {
+    var stage = document.getElementById('previewAreaContainer');
+    if (stage) stage.classList.add('zoom-suspended');
+
     var oldSvgs = document.querySelectorAll('.connectorSvgOverlay');
     for (var o = 0; o < oldSvgs.length; o++) {
         oldSvgs[o].remove();
@@ -2509,5 +2600,10 @@ function drawConnectors() {
         }
 
         tableWrap.appendChild(svg);
+    }
+
+    if (!skipRezoom) {
+        if (stage) stage.classList.remove('zoom-suspended');
+        applyPreviewZoom();
     }
 }

@@ -1,9 +1,9 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.5)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.6)
 // Standar PermenPANRB No. 35/2012
 // - Semua fitur & struktur CSV v4.0 dipertahankan 100% utuh (tanpa unsur baru di CSV)
-// - Fitur Baru 1: Opsi Daftar Tilik otomatis dari stepsList (paginasi dinamis + CR)
-// - Fitur Baru 2: Asisten AI Gemini via Cloudflare Workers (Buat Baru & Revisi + Undo)
+// - Daftar Tilik otomatis dari stepsList (paginasi dinamis + Compliance Rate)
+// - Asisten AI Gemini 3.5 Flash Lite via Cloudflare Workers (URL & Token tertanam)
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -35,11 +35,11 @@ var historisList = [
 // Opsi tampilan Daftar Tilik (murni UI toggle, TIDAK menambah unsur di CSV)
 var showDaftarTilik = false;
 
-// State Asisten AI (konfigurasi Worker disimpan di localStorage browser, TIDAK menyentuh CSV)
+// Konfigurasi & State Asisten AI (tertanam di kode — user tidak perlu input di browser)
+var AI_WORKER_URL = 'https://puskesmas-sop-ai.sip-puskesmas-jambesari.workers.dev';
+var AI_APP_TOKEN  = 'SOP_JAMBESARI_2026';
 var currentAIMode = 'create';
 var lastAISnapshot = null;
-var AI_STORAGE_URL_KEY = 'sop_builder_ai_worker_url';
-var AI_STORAGE_TOKEN_KEY = 'sop_builder_ai_worker_token';
 
 var dasarHukumList = [
     "Undang-Undang Nomor 17 Tahun 2023 tentang Kesehatan",
@@ -136,7 +136,6 @@ window.addEventListener('DOMContentLoaded', function () {
     syncNomorSOPFromParts(true);
     applyPaperModeStyles(currentPaperMode);
     applyFontPreset(currentFontSize);
-    loadAIConfig();
     renderTags();
     renderStepsBuilder();
     renderHistorisBuilder();
@@ -614,33 +613,13 @@ function uploadFromCSV(event) {
 }
 
 // ==========================================================================
-// ASISTEN AI GEMINI VIA CLOUDFLARE WORKERS (BUAT BARU & REVISI + UNDO)
+// ASISTEN AI GEMINI 3.5 FLASH LITE VIA CLOUDFLARE WORKERS
 // ==========================================================================
 
-function loadAIConfig() {
-    try {
-        var savedUrl = localStorage.getItem(AI_STORAGE_URL_KEY) || '';
-        var savedToken = localStorage.getItem(AI_STORAGE_TOKEN_KEY) || '';
-        var urlEl = document.getElementById('inpAIWorkerUrl');
-        var tokEl = document.getElementById('inpAIWorkerToken');
-        var detailsEl = document.getElementById('aiConfigDetails');
-        if (urlEl) urlEl.value = savedUrl;
-        if (tokEl) tokEl.value = savedToken;
-        if (detailsEl && savedUrl) detailsEl.open = false;
-    } catch (e) {}
-}
-
-function saveAIConfig() {
-    try {
-        var urlVal = (document.getElementById('inpAIWorkerUrl').value || '').trim();
-        var tokVal = (document.getElementById('inpAIWorkerToken').value || '').trim();
-        localStorage.setItem(AI_STORAGE_URL_KEY, urlVal);
-        localStorage.setItem(AI_STORAGE_TOKEN_KEY, tokVal);
-    } catch (e) {}
-}
+function loadAIConfig() {}
+function saveAIConfig() {}
 
 function openAIModal() {
-    loadAIConfig();
     setAIMode(currentAIMode);
     var undoBtn = document.getElementById('btnUndoAI');
     if (undoBtn) undoBtn.style.display = lastAISnapshot ? 'inline-flex' : 'none';
@@ -824,14 +803,12 @@ function undoLastAIChange() {
 }
 
 async function runAISOPAssistant() {
-    var workerUrl = (document.getElementById('inpAIWorkerUrl').value || '').trim();
-    var workerToken = (document.getElementById('inpAIWorkerToken').value || '').trim();
+    var workerUrl = String(AI_WORKER_URL || '').trim();
+    var workerToken = String(AI_APP_TOKEN || '').trim();
     var userPrompt = (document.getElementById('inpAIPrompt').value || '').trim();
 
     if (!workerUrl) {
-        var detailsEl = document.getElementById('aiConfigDetails');
-        if (detailsEl) detailsEl.open = true;
-        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> Silakan isi <strong>URL Cloudflare Worker</strong> terlebih dahulu.');
+        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> <code>AI_WORKER_URL</code> pada <strong>script.js</strong> belum diisi.');
         return;
     }
 
@@ -840,11 +817,9 @@ async function runAISOPAssistant() {
         return;
     }
 
-    saveAIConfig();
-
     var btnRun = document.getElementById('btnRunAI');
     if (btnRun) btnRun.disabled = true;
-    showAIStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> Menghubungi Gemini API melalui Cloudflare Workers… Mohon tunggu beberapa detik.');
+    showAIStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> Menghubungi Gemini 3.5 Flash Lite melalui Cloudflare Workers… Mohon tunggu beberapa detik.');
 
     try {
         var headers = { 'Content-Type': 'application/json' };
@@ -875,7 +850,6 @@ async function runAISOPAssistant() {
             throw new Error(errMsg);
         }
 
-        // Simpan snapshot sebelum menerapkan hasil AI agar bisa di-Undo kapan saja
         lastAISnapshot = captureCurrentSOPState();
         applySOPState(result.data);
 
@@ -1622,11 +1596,9 @@ function appendDaftarTilikPages(container, data, startPageIdx) {
             }
         }
 
-        // Jika seluruh langkah sudah masuk, tambahkan baris Jumlah & blok CR + Tanda Tangan
         if (cursor >= totalItems) {
             tbody.insertAdjacentHTML('beforeend', buildDaftarTilikSumRowHtml());
             if (pageBody.offsetHeight > maxH) {
-                // Pindahkan baris terakhir + Jumlah ke halaman baru agar rapi
                 var sumRow = tbody.lastElementChild;
                 if (sumRow) sumRow.remove();
                 if (tbody.children.length > 1) {

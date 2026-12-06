@@ -44,6 +44,9 @@ var AI_WORKER_URL = 'https://puskesmas-sop-ai.sip-puskesmas-jambesari.workers.de
 var AI_APP_TOKEN  = 'SOP_JAMBESARI_2026';
 var currentAIMode = 'create';
 var lastAISnapshot = null;
+var aiRefFiles = [];
+var AI_MAX_FILES = 3;
+var AI_MAX_TOTAL_BYTES = 4 * 1024 * 1024; // Maksimal 4 MB total
 
 var dasarHukumList = [
     "Undang-Undang Nomor 17 Tahun 2023 tentang Kesehatan",
@@ -704,11 +707,16 @@ function uploadFromCSV(event) {
 // ASISTEN AI GEMINI 3.5 FLASH LITE VIA CLOUDFLARE WORKERS
 // ==========================================================================
 
+// ==========================================================================
+// ASISTEN AI GEMINI 3.5 FLASH LITE VIA CLOUDFLARE WORKERS + FILE REFERENSI
+// ==========================================================================
+
 function loadAIConfig() {}
 function saveAIConfig() {}
 
 function openAIModal() {
     setAIMode(currentAIMode);
+    renderAIRefFiles();
     var undoBtn = document.getElementById('btnUndoAI');
     if (undoBtn) undoBtn.style.display = lastAISnapshot ? 'inline-flex' : 'none';
     var overlay = document.getElementById('aiModalOverlay');
@@ -718,6 +726,244 @@ function openAIModal() {
 function closeAIModal() {
     var overlay = document.getElementById('aiModalOverlay');
     if (overlay) overlay.classList.remove('open');
+}
+
+function formatFileSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+function readFileAsDataURL(file) {
+    return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function (e) { resolve(e.target.result); };
+        reader.onerror = function () { reject(new Error('Gagal membaca file ' + file.name)); };
+        reader.readAsDataURL(file);
+    });
+}
+
+function readFileAsText(file) {
+    return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function (e) { resolve(e.target.result); };
+        reader.onerror = function () { reject(new Error('Gagal membaca file teks ' + file.name)); };
+        reader.readAsText(file, 'UTF-8');
+    });
+}
+
+function readFileAsArrayBuffer(file) {
+    return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function (e) { resolve(e.target.result); };
+        reader.onerror = function () { reject(new Error('Gagal membaca file biner ' + file.name)); };
+        reader.readAsArrayBuffer(file);
+    });
+}
+
+// Ekstraktor teks & tabel Word (.docx) murni Vanilla JS tanpa library eksternal
+async function extractDocxText(arrayBuffer) {
+    var bytes = new Uint8Array(arrayBuffer);
+    var view = new DataView(arrayBuffer);
+
+    // Cari End of Central Directory (EOCD: 0x06054b50) dari akhir file
+    var eocdPos = -1;
+    var minSearch = Math.max(0, bytes.length - 65557);
+    for (var p = bytes.length - 22; p >= minSearch; p--) {
+        if (view.getUint32(p, true) === 0x06054b50) {
+            eocdPos = p;
+            break;
+        }
+    }
+    if (eocdPos === -1) {
+        throw new Error('Struktur berkas .docx tidak valid.');
+    }
+
+    var cdEntries = view.getUint16(eocdPos + 10, true);
+    var cdOffset = view.getUint32(eocdPos + 16, true);
+    var decoder = new TextDecoder('utf-8');
+
+    var targetEntry = null;
+    var off = cdOffset;
+    for (var i = 0; i < cdEntries; i++) {
+        if (off + 46 > bytes.length || view.getUint32(off, true) !== 0x02014b50) break;
+        var method = view.getUint16(off + 10, true);
+        var compSize = view.getUint32(off + 20, true);
+        var nameLen = view.getUint16(off + 28, true);
+        var extraLen = view.getUint16(off + 30, true);
+        var commentLen = view.getUint16(off + 32, true);
+        var localOffset = view.getUint32(off + 42, true);
+        var entryName = decoder.decode(bytes.subarray(off + 46, off + 46 + nameLen));
+
+        if (entryName === 'word/document.xml') {
+            targetEntry = { method: method, compSize: compSize, localOffset: localOffset };
+            break;
+        }
+        off += 46 + nameLen + extraLen + commentLen;
+    }
+
+    if (!targetEntry) {
+        throw new Error('Konten word/document.xml tidak ditemukan di dalam file .docx.');
+    }
+
+    var lh = targetEntry.localOffset;
+    if (view.getUint32(lh, true) !== 0x04034b50) {
+        throw new Error('Header lokal file .docx rusak.');
+    }
+    var lhNameLen = view.getUint16(lh + 26, true);
+    var lhExtraLen = view.getUint16(lh + 28, true);
+    var dataStart = lh + 30 + lhNameLen + lhExtraLen;
+    var compBytes = bytes.subarray(dataStart, dataStart + targetEntry.compSize);
+
+    var xmlText = '';
+    if (targetEntry.method === 0) {
+        xmlText = decoder.decode(compBytes);
+    } else if (targetEntry.method === 8) {
+        if (typeof DecompressionStream === 'undefined') {
+            throw new Error('Browser ini tidak mendukung ekstraksi .docx langsung. Simpan sebagai PDF terlebih dahulu.');
+        }
+        var ds = new DecompressionStream('deflate-raw');
+        var inflatedResp = new Response(new Blob([compBytes]).stream().pipeThrough(ds));
+        xmlText = await inflatedResp.text();
+    } else {
+        throw new Error('Metode kompresi .docx tidak didukung.');
+    }
+
+    var xmlDoc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    var bodyNode = xmlDoc.getElementsByTagNameNS('*', 'body')[0] || xmlDoc.documentElement;
+    var lines = [];
+
+    function collectText(node) {
+        var tNodes = node.getElementsByTagNameNS('*', 't');
+        var buf = '';
+        for (var k = 0; k < tNodes.length; k++) {
+            buf += tNodes[k].textContent || '';
+        }
+        return buf.replace(/\s+/g, ' ').trim();
+    }
+
+    var children = bodyNode.childNodes;
+    for (var c = 0; c < children.length; c++) {
+        var child = children[c];
+        if (child.localName === 'p') {
+            var pTxt = collectText(child);
+            if (pTxt) lines.push(pTxt);
+        } else if (child.localName === 'tbl') {
+            var trs = child.getElementsByTagNameNS('*', 'tr');
+            for (var r = 0; r < trs.length; r++) {
+                var tcs = trs[r].getElementsByTagNameNS('*', 'tc');
+                var rowCells = [];
+                for (var j = 0; j < tcs.length; j++) {
+                    var cTxt = collectText(tcs[j]);
+                    if (cTxt) rowCells.push(cTxt);
+                }
+                if (rowCells.length > 0) lines.push(rowCells.join(' | '));
+            }
+        }
+    }
+
+    var fullText = lines.join('\n').trim();
+    if (!fullText) {
+        throw new Error('File .docx tidak memiliki teks yang dapat dibaca.');
+    }
+    return fullText.slice(0, 60000);
+}
+
+async function handleAIRefFiles(event) {
+    var selected = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = '';
+    if (selected.length === 0) return;
+
+    var currentBytes = aiRefFiles.reduce(function (sum, f) { return sum + (f.size || 0); }, 0);
+    var errors = [];
+    var addedCount = 0;
+
+    for (var i = 0; i < selected.length; i++) {
+        var file = selected[i];
+        if (aiRefFiles.length >= AI_MAX_FILES) {
+            errors.push('Maksimal ' + AI_MAX_FILES + ' file referensi.');
+            break;
+        }
+        if (currentBytes + file.size > AI_MAX_TOTAL_BYTES) {
+            errors.push('"' + file.name + '" melebihi batas total 4 MB.');
+            continue;
+        }
+
+        var ext = (file.name.split('.').pop() || '').toLowerCase();
+        var mime = (file.type || '').toLowerCase();
+
+        try {
+            if (ext === 'pdf' || mime === 'application/pdf') {
+                var pdfUrl = await readFileAsDataURL(file);
+                var pdfB64 = String(pdfUrl).split(',')[1] || '';
+                aiRefFiles.push({ name: file.name, size: file.size, mimeType: 'application/pdf', kind: 'inline', data: pdfB64 });
+                currentBytes += file.size;
+                addedCount++;
+            } else if (ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'webp' || mime.indexOf('image/') === 0) {
+                var imgMime = (ext === 'png' || mime === 'image/png') ? 'image/png'
+                    : ((ext === 'webp' || mime === 'image/webp') ? 'image/webp' : 'image/jpeg');
+                var imgUrl = await readFileAsDataURL(file);
+                var imgB64 = String(imgUrl).split(',')[1] || '';
+                aiRefFiles.push({ name: file.name, size: file.size, mimeType: imgMime, kind: 'inline', data: imgB64 });
+                currentBytes += file.size;
+                addedCount++;
+            } else if (ext === 'docx') {
+                var ab = await readFileAsArrayBuffer(file);
+                var docxText = await extractDocxText(ab);
+                aiRefFiles.push({ name: file.name, size: file.size, mimeType: 'text/plain', kind: 'text', data: docxText });
+                currentBytes += file.size;
+                addedCount++;
+            } else if (ext === 'txt' || ext === 'csv' || ext === 'md' || ext === 'html' || ext === 'xml' || ext === 'json') {
+                var rawTxt = await readFileAsText(file);
+                aiRefFiles.push({ name: file.name, size: file.size, mimeType: 'text/plain', kind: 'text', data: String(rawTxt || '').slice(0, 60000) });
+                currentBytes += file.size;
+                addedCount++;
+            } else {
+                errors.push('Format "' + file.name + '" belum didukung. Gunakan PDF, JPG/PNG/WEBP, DOCX, TXT, atau CSV.');
+            }
+        } catch (err) {
+            errors.push('"' + file.name + '": ' + (err.message || 'gagal diproses'));
+        }
+    }
+
+    renderAIRefFiles();
+
+    if (errors.length > 0) {
+        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> ' + escapeHtml(errors.join(' ')));
+    } else if (addedCount > 0) {
+        showAIStatus('success', '<i class="fa-solid fa-file-circle-check"></i> ' + addedCount + ' file referensi siap dikirim ke AI Gemini.');
+    }
+}
+
+function removeAIRefFile(idx) {
+    aiRefFiles.splice(idx, 1);
+    renderAIRefFiles();
+}
+
+function clearAIRefFiles() {
+    aiRefFiles = [];
+    renderAIRefFiles();
+}
+
+function renderAIRefFiles() {
+    var listEl = document.getElementById('aiRefFileList');
+    var clearBtn = document.getElementById('btnClearAIFiles');
+    if (clearBtn) {
+        clearBtn.style.display = aiRefFiles.length > 0 ? 'inline-flex' : 'none';
+    }
+    if (!listEl) return;
+
+    listEl.innerHTML = aiRefFiles.map(function (f, idx) {
+        var icon = (f.mimeType === 'application/pdf') ? 'fa-file-pdf'
+            : (f.mimeType.indexOf('image/') === 0 ? 'fa-file-image'
+            : (f.name.toLowerCase().endsWith('.docx') ? 'fa-file-word' : 'fa-file-lines'));
+        return '<div class="ai-file-chip">' +
+            '<i class="fa-solid ' + icon + '"></i>' +
+            '<span title="' + escapeHtml(f.name) + '">' + escapeHtml(f.name) + '</span>' +
+            '<small>(' + formatFileSize(f.size) + ')</small>' +
+            '<button type="button" title="Hapus file" onclick="removeAIRefFile(' + idx + ')">&times;</button>' +
+        '</div>';
+    }).join('');
 }
 
 function setAIMode(mode) {
@@ -732,13 +978,13 @@ function setAIMode(mode) {
     if (btnRevise) btnRevise.classList.toggle('active', currentAIMode === 'revise');
 
     if (currentAIMode === 'create') {
-        if (lbl) lbl.textContent = 'Permintaan Pembuatan SOP Baru Lengkap (Judul sampai Langkah Akhir)';
-        if (ta) ta.placeholder = 'Contoh: Buatkan SOP Pelayanan Pemeriksaan ANC Terpadu (10T) untuk Puskesmas sesuai ILP dengan pelaksana Bidan, Dokter, dan Petugas Lab, lengkapi keputusan rujukan bila ada faktor risiko.';
+        if (lbl) lbl.textContent = 'Permintaan Pembuatan SOP Baru / Konversi Dokumen Referensi';
+        if (ta) ta.placeholder = 'Contoh: Konversi SOP format lama pada file terlampir ke format baku PermenPANRB No. 35/2012, atau buatkan SOP Pelayanan ANC Terpadu (10T) sesuai ILP.';
         if (chipsEl) {
             var createSamples = [
+                'Konversi SOP format lama pada dokumen terlampir ke format baku PermenPANRB No. 35/2012 lengkap dengan bagan alir dan mutu baku.',
                 'Buatkan SOP Pelayanan Triase Gawat Darurat (IGD) Puskesmas dengan keputusan kasus gawat darurat/tidak.',
-                'Buatkan SOP Penemuan & Pengobatan Pasien TB Paru (Klaster 4 ILP) lengkap dengan investigasi kontak.',
-                'Buatkan SOP Pemberian Imunisasi Dasar Lengkap pada Bayi di Puskesmas sesuai prinsip keamanan vaksin.'
+                'Buatkan SOP Penemuan & Pengobatan Pasien TB Paru (Klaster 4 ILP) lengkap dengan investigasi kontak.'
             ];
             chipsEl.innerHTML = createSamples.map(function (txt) {
                 return '<button type="button" class="ai-chip" onclick="fillAIPrompt(this.dataset.prompt)" data-prompt="' + escapeHtml(txt) + '">' + escapeHtml(txt.slice(0, 56)) + '…</button>';
@@ -746,11 +992,11 @@ function setAIMode(mode) {
         }
     } else {
         if (lbl) lbl.textContent = 'Feedback / Instruksi Revisi terhadap SOP yang Sedang Dibuka';
-        if (ta) ta.placeholder = 'Contoh: Tambahkan langkah identifikasi pasien dan skrining alergi sebelum tindakan, perbarui dasar hukum ke regulasi terbaru, serta perbaiki percabangan keputusan agar lebih jelas.';
+        if (ta) ta.placeholder = 'Contoh: Sesuaikan langkah SOP aktif dengan pedoman/SOP referensi terlampir, perbarui dasar hukum ke regulasi terbaru, serta perbaiki percabangan keputusan.';
         if (chipsEl) {
             var reviseSamples = [
+                'Sesuaikan dan lengkapi SOP aktif berdasarkan dokumen referensi terlampir, pertahankan bagian yang sudah benar.',
                 'Perbaiki tata bahasa semua langkah agar menggunakan kalimat kerja aktif dan sesuai PermenPANRB 35/2012.',
-                'Tambahkan langkah cuci tangan 6 langkah, identifikasi pasien, dan edukasi pasca tindakan secara runtut.',
                 'Perbarui Dasar Hukum ke regulasi kesehatan terbaru (UU 17/2023 & Permenkes 19/2024) serta lengkapi Mutu Baku.'
             ];
             chipsEl.innerHTML = reviseSamples.map(function (txt) {
@@ -900,14 +1146,16 @@ async function runAISOPAssistant() {
         return;
     }
 
-    if (!userPrompt) {
-        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> Silakan tuliskan permintaan SOP baru atau feedback revisi terlebih dahulu.');
+    if (!userPrompt && aiRefFiles.length === 0) {
+        showAIStatus('error', '<i class="fa-solid fa-triangle-exclamation"></i> Silakan tuliskan permintaan/feedback atau unggah minimal 1 file referensi SOP.');
         return;
     }
 
     var btnRun = document.getElementById('btnRunAI');
     if (btnRun) btnRun.disabled = true;
-    showAIStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> Menghubungi Gemini 3.5 Flash Lite melalui Cloudflare Workers… Mohon tunggu beberapa detik.');
+
+    var fileNote = aiRefFiles.length > 0 ? (' beserta ' + aiRefFiles.length + ' file referensi') : '';
+    showAIStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> Mengirim permintaan' + fileNote + ' ke Gemini 3.5 Flash Lite melalui Cloudflare Workers… Mohon tunggu beberapa detik.');
 
     try {
         var headers = { 'Content-Type': 'application/json' };
@@ -923,7 +1171,15 @@ async function runAISOPAssistant() {
                 dinas: document.getElementById('cfgDinas').value,
                 puskesmas: document.getElementById('cfgPuskesmas').value
             },
-            currentSop: (currentAIMode === 'revise') ? captureCurrentSOPState() : null
+            currentSop: (currentAIMode === 'revise') ? captureCurrentSOPState() : null,
+            attachments: aiRefFiles.map(function (f) {
+                return {
+                    name: f.name,
+                    mimeType: f.mimeType,
+                    kind: f.kind,
+                    data: f.data
+                };
+            })
         };
 
         var resp = await fetch(workerUrl, {

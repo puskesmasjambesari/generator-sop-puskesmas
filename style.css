@@ -581,6 +581,83 @@ input:focus, select:focus, textarea:focus {
     color: #991b1b;
 }
 
+.ai-upload-box {
+    background: #f8fafc;
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 8px;
+    padding: 0.65rem 0.8rem;
+}
+
+.ai-upload-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.ai-upload-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--primary);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ai-upload-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ai-file-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.ai-file-list:empty {
+    margin-top: 0;
+}
+
+.ai-file-chip {
+    background: #ede9fe;
+    border: 1px solid #c4b5fd;
+    color: #4c1d95;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+}
+
+.ai-file-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 240px;
+}
+
+.ai-file-chip small {
+    font-weight: 500;
+    color: #6d28d9;
+}
+
+.ai-file-chip button {
+    background: none;
+    border: none;
+    color: #dc2626;
+    cursor: pointer;
+    font-size: 0.78rem;
+    padding: 0 2px;
+    line-height: 1;
+}
+
 .ai-modal-footer {
     padding: 0.85rem 1.25rem;
     background: #f8fafc;

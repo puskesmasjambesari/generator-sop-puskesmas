@@ -1021,7 +1021,14 @@ input:focus, select:focus, textarea:focus {
     word-break: normal;
     overflow-wrap: break-word;
 }
-.col-ket { text-align: left; white-space: pre-line; }
+.col-ket {
+    text-align: left;
+    white-space: pre-line;
+    hyphens: manual;
+    -webkit-hyphens: manual;
+    word-break: normal;
+    overflow-wrap: break-word;
+}
 
 /* TABEL LEMBAR HISTORIS PERUBAHAN */
 .historis-section {

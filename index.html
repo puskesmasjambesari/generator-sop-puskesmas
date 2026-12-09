@@ -7,7 +7,7 @@
     <link rel="icon" type="image/x-icon" href="generator.ico">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css?v=4.11">
+    <link rel="stylesheet" href="style.css?v=4.12">
     <style id="dynamicPagePrintStyle">@page { size: 210mm 297mm; margin: 0; }</style>
 </head>
 <body>
@@ -172,14 +172,38 @@
                     </div>
 
                     <hr class="divider">
-                    <div class="form-group"><label>3. Peringatan</label><textarea id="inpPeringatan" rows="2" oninput="updatePreview()">Apabila prosedur tidak dilakukan dengan teliti, maka pelayanan rawat inap terhambat.</textarea></div>
+                    <div class="form-group">
+                        <div class="label-action-row">
+                            <label for="inpPeringatan">3. Peringatan</label>
+                            <button type="button" class="link-clear-btn" onclick="clearFieldValue('inpPeringatan')" title="Hapus isi">Bersihkan</button>
+                        </div>
+                        <textarea id="inpPeringatan" rows="2" oninput="updatePreview()">Apabila prosedur tidak dilakukan dengan teliti, maka pelayanan rawat inap terhambat.</textarea>
+                    </div>
 
-                    <div class="form-group"><label>4. Kualifikasi Pelaksana</label><textarea id="inpKualifikasi" rows="2" oninput="updatePreview()">1. Memiliki kemampuan komunikasi yang baik&#10;2. Menguasai sistem pelayanan pendaftaran</textarea></div>
+                    <div class="form-group">
+                        <div class="label-action-row">
+                            <label for="inpKualifikasi">4. Kualifikasi Pelaksana</label>
+                            <button type="button" class="link-clear-btn" onclick="clearFieldValue('inpKualifikasi')" title="Hapus isi">Bersihkan</button>
+                        </div>
+                        <textarea id="inpKualifikasi" rows="2" oninput="updatePreview()">1. Memiliki kemampuan komunikasi yang baik&#10;2. Menguasai sistem pelayanan pendaftaran</textarea>
+                    </div>
 
-                    <div class="form-group"><label>5. Peralatan dan Perlengkapan</label><textarea id="inpPeralatan" rows="2" oninput="updatePreview()">1. Komputer &amp; Printer&#10;2. Berkas Rekam Medis</textarea></div>
+                    <div class="form-group">
+                        <div class="label-action-row">
+                            <label for="inpPeralatan">5. Peralatan dan Perlengkapan</label>
+                            <button type="button" class="link-clear-btn" onclick="clearFieldValue('inpPeralatan')" title="Hapus isi">Bersihkan</button>
+                        </div>
+                        <textarea id="inpPeralatan" rows="2" oninput="updatePreview()">1. Komputer &amp; Printer&#10;2. Berkas Rekam Medis</textarea>
+                    </div>
 
-                    <div class="form-group"><label>6. Pencatatan dan Pendataan</label><textarea id="InpPencatatan" rows="2" oninput="updatePreview()">Dicatat dalam buku register dan diinput ke dalam database SIMPUS.</textarea></div>
-
+                    <div class="form-group">
+                        <div class="label-action-row">
+                            <label for="InpPencatatan">6. Pencatatan dan Pendataan</label>
+                            <button type="button" class="link-clear-btn" onclick="clearFieldValue('InpPencatatan')" title="Hapus isi">Bersihkan</button>
+                        </div>
+                        <textarea id="InpPencatatan" rows="2" oninput="updatePreview()">Dicatat dalam buku register dan diinput ke dalam database SIMPUS.</textarea>
+                    </div>
+                    
                     <hr class="divider">
                     <label class="section-label">7. Pelaksana / Subjek Terlibat (Aktor Internal)</label>
                     <div class="tag-list" id="listPelaksana"></div>
@@ -323,6 +347,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=4.11"></script>
+    <script src="script.js?v=4.12"></script>
 </body>
 </html>

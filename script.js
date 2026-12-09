@@ -1,12 +1,11 @@
 // ==========================================================================
-// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.12)
+// SOP AP Builder Pro v4.0 by Anwar Hidayat (Build 4.14)
 // Standar PermenPANRB No. 35/2012
-// - Blokir PermenPANRB 35/2012 dari Dasar Hukum (manual, edit, & AI)
-// - Inline Edit penuh untuk Dasar Hukum, Keterkaitan, Pelaksana, & seluruh komponen
-// - Pemenggalan suku kata otomatis (-) pada Header & isi kolom Mutu Baku
-// - Anti Self-Loop panah (manual & AI) + Belah Ketupat menyatu ke langkah tindakan
-// - Inline Off-Page Connector (Opsi A), Zoom, Landscape scroll, Daftar Tilik,
-//   Asisten AI Multimodal (Cloudflare Workers), & CSV 100% kompatibel v4.0
+// - Proteksi anti-meluap 2 lapis di Halaman 1 (compact-meta + headerOnly fallback)
+// - Pembatasan ketat koordinat panah & label di dalam batas tabel/halaman
+// - Auto-repair & detektor visual langkah yatim (tanpa panah masuk)
+// - Blokir PermenPANRB 35/2012, Inline Edit penuh, Anti-Hyphen Header/Mutu Baku/Keterangan
+// - Inline Off-Page Connector (Opsi A), Zoom, Landscape, Daftar Tilik, AI Multimodal, & CSV utuh
 // ==========================================================================
 
 var PAPER_MODES = {
@@ -38,7 +37,6 @@ var historisList = [
 
 var showDaftarTilik = false;
 
-// State inline edit untuk Dasar Hukum, Keterkaitan, & Pelaksana
 var editingDasarIdx = -1;
 var editingKetIdx = -1;
 var editingPelIdx = -1;
@@ -68,7 +66,6 @@ var pelaksanaList = [
     "Dokter Jaga"
 ];
 
-// Contoh awal menerapkan kaidah belah ketupat menyatu pada langkah pemeriksaan (bukan "Apakah...")
 var stepsList = [
     {
         kegiatan: "Menerima kedatangan pemohon beserta berkas persyaratan pendaftaran rawat inap",
@@ -176,7 +173,7 @@ window.addEventListener('afterprint', function () {
 });
 
 // ==========================================================================
-// FILTER LARANGAN PERMENPANRB 35/2012 & UTILITAS FIELD
+// FILTER LARANGAN PERMENPANRB 35/2012, DETEKTOR & PERBAIKAN LANGKAH YATIM
 // ==========================================================================
 
 function isPermenpan35(text) {
@@ -193,6 +190,114 @@ function clearFieldValue(elId) {
     el.value = '';
     el.focus();
     updatePreview();
+}
+
+function computeStepInDegrees(list) {
+    var n = list.length;
+    var inDeg = {};
+    for (var k = 1; k <= n; k++) inDeg[k] = 0;
+
+    for (var idx = 0; idx < n; idx++) {
+        var u = idx + 1;
+        var s = list[idx];
+        if (!s || s.jenis === 'end') continue;
+
+        if (s.jenis === 'decision') {
+            var t1 = (s.target1 !== undefined && String(s.target1).trim() !== '' && !isNaN(s.target1))
+                ? parseInt(s.target1, 10)
+                : (u + 1);
+            var t2 = (s.target2 !== undefined && String(s.target2).trim() !== '' && !isNaN(s.target2))
+                ? parseInt(s.target2, 10)
+                : Math.max(1, u - 1);
+            if (t1 >= 1 && t1 <= n && t1 !== u) inDeg[t1]++;
+            if (t2 >= 1 && t2 <= n && t2 !== u && t2 !== t1) inDeg[t2]++;
+        } else {
+            var nt = (s.jenis === 'process' && s.nextTarget !== undefined && String(s.nextTarget).trim() !== '' && !isNaN(s.nextTarget))
+                ? parseInt(s.nextTarget, 10)
+                : (u + 1);
+            if (nt >= 1 && nt <= n && nt !== u) inDeg[nt]++;
+        }
+    }
+    return inDeg;
+}
+
+function repairOrphanStepsInList(list, allowConvertEnd) {
+    var n = list.length;
+    var changed = false;
+
+    for (var pass = 0; pass < n; pass++) {
+        var inDeg = computeStepInDegrees(list);
+        var orphan = -1;
+        for (var u = 2; u <= n; u++) {
+            if (inDeg[u] === 0) {
+                orphan = u;
+                break;
+            }
+        }
+        if (orphan === -1) break;
+
+        var fixed = false;
+
+        // 1. Cari belah ketupat sebelumnya yang salah satu cabangnya menumpuk ke target (inDeg >= 2)
+        for (var d = orphan - 2; d >= 0; d--) {
+            if (list[d].jenis !== 'decision') continue;
+            var dNo = d + 1;
+            var t2 = (list[d].target2 !== undefined && String(list[d].target2).trim() !== '' && !isNaN(list[d].target2))
+                ? parseInt(list[d].target2, 10)
+                : Math.max(1, dNo - 1);
+            var t1 = (list[d].target1 !== undefined && String(list[d].target1).trim() !== '' && !isNaN(list[d].target1))
+                ? parseInt(list[d].target1, 10)
+                : (dNo + 1);
+
+            if (t2 >= 1 && t2 <= n && inDeg[t2] >= 2 && t2 !== orphan) {
+                list[d].target2 = String(orphan);
+                fixed = true;
+                changed = true;
+                break;
+            }
+            if (t1 >= 1 && t1 <= n && inDeg[t1] >= 2 && t1 !== orphan) {
+                list[d].target1 = String(orphan);
+                fixed = true;
+                changed = true;
+                break;
+            }
+        }
+        if (fixed) continue;
+
+        // 2. Cari langkah process sebelumnya yang melompati orphan ke target dengan inDeg >= 2
+        for (var p = orphan - 2; p >= 0; p--) {
+            if (list[p].jenis === 'process' && list[p].nextTarget !== undefined && String(list[p].nextTarget).trim() !== '' && !isNaN(list[p].nextTarget)) {
+                var nt = parseInt(list[p].nextTarget, 10);
+                if (nt >= 1 && nt <= n && inDeg[nt] >= 2) {
+                    list[p].nextTarget = (orphan === p + 2) ? '' : String(orphan);
+                    fixed = true;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (fixed) continue;
+
+        // 3. Fallback opsional bila langkah tepat sebelum orphan bertipe end tanpa percabangan
+        if (allowConvertEnd && orphan >= 2 && list[orphan - 2].jenis === 'end') {
+            list[orphan - 2].jenis = 'process';
+            list[orphan - 2].nextTarget = '';
+            fixed = true;
+            changed = true;
+        }
+        if (!fixed) break;
+    }
+
+    return changed;
+}
+
+function autoFixOrphanArrows() {
+    var fixed = repairOrphanStepsInList(stepsList, true);
+    renderStepsBuilder();
+    updatePreview();
+    if (!fixed) {
+        alert('Periksa secara manual nomor target pada langkah Keputusan / Kotak sebelumnya.');
+    }
 }
 
 // ==========================================================================
@@ -787,7 +892,6 @@ function readFileAsArrayBuffer(file) {
     });
 }
 
-// Ekstraktor teks & tabel Word (.docx) murni Vanilla JS tanpa library eksternal
 async function extractDocxText(arrayBuffer) {
     var bytes = new Uint8Array(arrayBuffer);
     var view = new DataView(arrayBuffer);
@@ -1021,7 +1125,7 @@ function setAIMode(mode) {
         if (chipsEl) {
             var reviseSamples = [
                 'Sesuaikan dan lengkapi SOP aktif berdasarkan dokumen referensi terlampir serta regulasi kesehatan terbaru.',
-                'Gabungkan langkah pertanyaan belah ketupat ke langkah tindakan sebelumnya dan pastikan semua panah logis.',
+                'Gabungkan langkah pertanyaan belah ketupat ke langkah tindakan sebelumnya dan pastikan semua panah logis tanpa langkah yatim.',
                 'Perbarui Dasar Hukum ke regulasi kesehatan terbaru, singkat nama pelaksana, dan lengkapi Mutu Baku.'
             ];
             chipsEl.innerHTML = reviseSamples.map(function (txt) {
@@ -1143,8 +1247,8 @@ function applySOPState(stateObj) {
                     ntStr = String(ntNum);
                 }
             } else if (jns === 'decision') {
-                q1Str = String(raw.q1 || 'Sesuai').trim() || 'Sesuai';
-                q2Str = String(raw.q2 || 'Tidak').trim() || 'Tidak';
+                q1Str = String(raw.q1 || 'Sesuai').trim().slice(0, 16) || 'Sesuai';
+                q2Str = String(raw.q2 || 'Tidak').trim().slice(0, 16) || 'Tidak';
 
                 var t1Num = cleanTargetNum(raw.target1, selfNo);
                 if (t1Num === null) {
@@ -1176,6 +1280,9 @@ function applySOPState(stateObj) {
                 target2: t2Str
             });
         }
+
+        // Pastikan hasil AI tidak memiliki langkah yatim tanpa panah masuk
+        repairOrphanStepsInList(cleanedSteps, true);
         stepsList = cleanedSteps;
     }
 
@@ -1287,7 +1394,6 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;');
 }
 
-// Pemenggalan suku kata Bahasa Indonesia (EYD V) dengan soft hyphen (\u00AD)
 function hyphenateIndoWord(word) {
     if (!word || word.length < 5) return word;
     if (word === word.toUpperCase() && word.length <= 6) return word;
@@ -1363,7 +1469,6 @@ function hyphenateIndoWord(word) {
     return out;
 }
 
-// Dipakai pada Header Tabel maupun isi kolom Mutu Baku (Kelengkapan, Waktu, Output)
 function formatHyphenatedText(text) {
     var processed = String(text === undefined || text === null ? '' : text)
         .replace(/[A-Za-zÀ-ÿ]+/g, function (w) {
@@ -1452,7 +1557,6 @@ function renderTags() {
     }).join('');
 }
 
-// --- Dasar Hukum ---
 function addDasarHukum() {
     var inputEl = document.getElementById('inpDasarHukum');
     var val = inputEl.value.trim();
@@ -1504,7 +1608,6 @@ function removeDasar(i) {
     updatePreview();
 }
 
-// --- Keterkaitan ---
 function addKeterkaitan() {
     var inputEl = document.getElementById('inpKeterkaitan');
     var val = inputEl.value.trim();
@@ -1549,7 +1652,6 @@ function removeKeterkaitan(i) {
     updatePreview();
 }
 
-// --- Pelaksana ---
 function addPelaksana() {
     var inputEl = document.getElementById('inpNamaPelaksana');
     var val = inputEl.value.trim();
@@ -1582,7 +1684,6 @@ function saveEditPelaksana(i) {
         return;
     }
     pelaksanaList[i] = newVal;
-    // Sinkronkan seluruh langkah yang memakai nama pelaksana lama
     for (var s = 0; s < stepsList.length; s++) {
         if (stepsList[s].pelaksana === oldVal) {
             stepsList[s].pelaksana = newVal;
@@ -1675,7 +1776,7 @@ function renderHistorisBuilder() {
 }
 
 // ==========================================================================
-// MANAJEMEN LANGKAH-LANGKAH SOP (DENGAN VALIDASI ANTI SELF-LOOP)
+// MANAJEMEN LANGKAH-LANGKAH SOP (ANTI SELF-LOOP + DETEKTOR LANGKAH YATIM)
 // ==========================================================================
 
 function setStepNextTarget(idx, val, inputEl) {
@@ -1685,11 +1786,13 @@ function setStepNextTarget(idx, val, inputEl) {
         alert('Langkah #' + selfNo + ' tidak boleh mengarahkan panah ke dirinya sendiri.');
         stepsList[idx].nextTarget = '';
         if (inputEl) inputEl.value = (idx + 1 < stepsList.length) ? String(idx + 2) : '';
+        renderStepsBuilder();
         updatePreview();
         return;
     }
     var autoNext = (idx + 1 < stepsList.length) ? String(idx + 2) : '';
     stepsList[idx].nextTarget = (trimmed === '' || trimmed === autoNext) ? '' : trimmed;
+    renderStepsBuilder();
     updatePreview();
 }
 
@@ -1701,10 +1804,12 @@ function setDecisionTarget(idx, branchNum, val, inputEl) {
         alert('Panah keputusan pada Langkah #' + selfNo + ' tidak boleh mengarah ke dirinya sendiri.');
         stepsList[idx][key] = '';
         if (inputEl) inputEl.value = '';
+        renderStepsBuilder();
         updatePreview();
         return;
     }
     stepsList[idx][key] = trimmed;
+    renderStepsBuilder();
     updatePreview();
 }
 
@@ -1753,9 +1858,11 @@ function clearSteps() {
 }
 
 function renderStepsBuilder() {
+    var inDeg = computeStepInDegrees(stepsList);
     var html = '';
     for (var i = 0; i < stepsList.length; i++) {
         var s = stepsList[i];
+        var stepNo = i + 1;
         var options = '';
         for (var p = 0; p < pelaksanaList.length; p++) {
             var selected = (s.pelaksana === pelaksanaList[p]) ? 'selected' : '';
@@ -1764,7 +1871,7 @@ function renderStepsBuilder() {
 
         html += '<div class="step-builder-item">';
         html += '<div class="step-builder-header">';
-        html += '<span>Langkah #' + (i + 1) + '</span>';
+        html += '<span>Langkah #' + stepNo + '</span>';
         html += '<div class="step-actions">';
         if (i > 0) {
             html += '<button type="button" class="btn btn-sm btn-ghost" title="Pindah ke atas" onclick="moveStep(' + i + ', -1)"><i class="fa-solid fa-arrow-up"></i></button>';
@@ -1774,6 +1881,14 @@ function renderStepsBuilder() {
         }
         html += '<button type="button" class="btn btn-sm btn-danger" title="Hapus langkah" onclick="removeStep(' + i + ')"><i class="fa-solid fa-trash"></i></button>';
         html += '</div></div>';
+
+        // Peringatan jika langkah #2..N tidak memiliki panah masuk (terisolasi)
+        if (i > 0 && inDeg[stepNo] === 0) {
+            html += '<div class="step-orphan-alert">' +
+                '<span><i class="fa-solid fa-triangle-exclamation"></i> <strong>Langkah #' + stepNo + ' belum memiliki panah masuk.</strong> Cek Target Langkah / Keputusan sebelumnya agar langkah ini terhubung.</span>' +
+                '<button type="button" onclick="autoFixOrphanArrows()"><i class="fa-solid fa-wand-sparkles"></i> Perbaiki Arah Panah Otomatis</button>' +
+            '</div>';
+        }
 
         html += '<div class="form-group" style="margin-bottom:6px;"><label>Uraian Kegiatan</label>' +
             '<textarea rows="2" oninput="stepsList[' + i + '].kegiatan=this.value; updatePreview()">' + escapeHtml(s.kegiatan) + '</textarea></div>';
@@ -1812,7 +1927,7 @@ function renderStepsBuilder() {
             html += '<div class="decision-box">';
             html += '<div style="font-size:0.72rem; font-weight:700; color:#1d4ed8; margin-bottom:5px;">Pengaturan Arah Panah Keputusan</div>';
             html += '<div class="form-row" style="margin-bottom:6px;">';
-            html += '<div><label>Label Panah 1 (Pangkal)</label><input type="text" value="' + escapeHtml(s.q1 || '') + '" oninput="stepsList[' + i + '].q1=this.value; updatePreview()" placeholder="Cth: Lengkap / Ya"></div>';
+            html += '<div><label>Label Panah 1 (Pangkal)</label><input type="text" value="' + escapeHtml(s.q1 || '') + '" oninput="stepsList[' + i + '].q1=this.value; updatePreview()" placeholder="Cth: Lengkap / Sesuai"></div>';
             html += '<div><label>Target No. Langkah 1</label><input type="number" min="1" max="' + stepsList.length + '" value="' + escapeHtml(s.target1 || '') + '" onchange="setDecisionTarget(' + i + ', 1, this.value, this)" placeholder="Default: ' + (i + 2) + '"></div>';
             html += '</div>';
             html += '<div class="form-row">';
@@ -1870,6 +1985,7 @@ function buildCrossPagePlan(pageRanges) {
     var stepToPage = {};
     for (var p = 0; p < pageRanges.length; p++) {
         var r = pageRanges[p];
+        if (r.headerOnly) continue;
         for (var k = r.start; k < r.start + r.count; k++) {
             stepToPage[k] = p;
         }
@@ -2141,7 +2257,6 @@ function buildStepRowHtml(globalIdx, sItem, assignIds) {
 
     var ketText = (sItem.keterangan && sItem.keterangan.trim() !== '') ? formatHyphenatedText(sItem.keterangan.trim()) : '';
 
-    // Kolom Mutu Baku (Kelengkapan, Waktu, Output) menggunakan pemenggalan suku kata otomatis bertanda '-'
     return '<tr class="step-row">' +
         '<td class="col-no">' + (globalIdx + 1) + '</td>' +
         '<td class="col-uraian">' + escapeHtml(sItem.kegiatan) + '</td>' +
@@ -2405,7 +2520,7 @@ function appendDaftarTilikPages(container, data, startPageIdx) {
 }
 
 // ==========================================================================
-// PAGINASI DINAMIS & PENGUNCIAN TINGGI BARIS ANTI-DRIFT CETAK PDF/PRINTER
+// PAGINASI DINAMIS ANTI-MELUAP 2 LAPIS + PENGUNCIAN TINGGI BARIS PRESISI
 // ==========================================================================
 
 function getPageMaxContentHeight(pageEl) {
@@ -2417,13 +2532,14 @@ function getPageMaxContentHeight(pageEl) {
 
 function computeDynamicPageRanges(container, data) {
     if (stepsList.length === 0) {
-        return [{ start: 0, count: 0 }];
+        return [{ start: 0, count: 0, compactMeta: false, headerOnly: false }];
     }
 
     var ranges = [];
     var cursor = 0;
     var pageIdx = 0;
-    var PRINT_ROW_BUFFER = 3;
+    var PRINT_ROW_BUFFER = 4;
+    var SAFETY_MARGIN_PX = 6;
 
     while (cursor < stepsList.length) {
         var tempPage = document.createElement('div');
@@ -2431,7 +2547,8 @@ function computeDynamicPageRanges(container, data) {
         tempPage.setAttribute('data-page-idx', pageIdx);
         tempPage.style.visibility = 'hidden';
 
-        var headerHtml = (pageIdx === 0) ? buildHeaderPageOne(data) : '';
+        var isFirstPage = (pageIdx === 0);
+        var headerHtml = isFirstPage ? buildHeaderPageOne(data) : '';
         tempPage.innerHTML =
             '<div class="page-body">' +
                 headerHtml +
@@ -2444,7 +2561,8 @@ function computeDynamicPageRanges(container, data) {
         var pageBody = tempPage.querySelector('.page-body');
         var tbody = tempPage.querySelector('.sop-table tbody');
 
-        if (pageIdx > 0) {
+        // Hanya tambahkan baris offpage-in bila ini bukan langkah paling pertama (cursor > 0)
+        if (cursor > 0) {
             var prevPelaksana = stepsList[cursor - 1] ? stepsList[cursor - 1].pelaksana : pelaksanaList[0];
             tbody.insertAdjacentHTML('beforeend', buildConnectorRowHtml(prevPelaksana, getConnectorSymbolText(pageIdx - 1), 'tmp-in-' + pageIdx));
         }
@@ -2456,16 +2574,35 @@ function computeDynamicPageRanges(container, data) {
         var offPageRowHeight = probeTr.offsetHeight || 27;
         tbody.removeChild(probeTr);
 
+        var useCompactMeta = false;
         var count = 0;
+
         while (cursor + count < stepsList.length) {
             var stepIdx = cursor + count;
             tbody.insertAdjacentHTML('beforeend', buildStepRowHtml(stepIdx, stepsList[stepIdx], false));
 
             var isLastGlobalStep = (stepIdx === stepsList.length - 1);
             var reserve = isLastGlobalStep ? 0 : offPageRowHeight;
-            var projectedBuffer = (count + 1) * PRINT_ROW_BUFFER + 4;
+            var projectedBuffer = (count + 1) * PRINT_ROW_BUFFER + SAFETY_MARGIN_PX;
 
             if (pageBody.offsetHeight + reserve + projectedBuffer > maxBodyHeight) {
+                // Lapis 1 (Khusus Halaman 1, Langkah 1): coba mode padat halus tanpa mengecilkan font
+                if (isFirstPage && count === 0 && !useCompactMeta) {
+                    tempPage.classList.add('compact-meta');
+                    useCompactMeta = true;
+                    if (pageBody.offsetHeight + reserve + projectedBuffer <= maxBodyHeight) {
+                        count++;
+                        continue;
+                    }
+                }
+
+                // Lapis 2 (Khusus Halaman 1): bila Langkah 1 tetap tidak muat, jadikan Halaman 1 khusus Identitas SOP
+                // agar TIDAK PERNAH ada teks, baris, atau panah yang terpotong keluar batas bawah kertas
+                if (isFirstPage && count === 0) {
+                    tbody.removeChild(tbody.lastElementChild);
+                    break;
+                }
+
                 if (count === 0) {
                     count = 1;
                     break;
@@ -2478,17 +2615,25 @@ function computeDynamicPageRanges(container, data) {
         }
 
         container.removeChild(tempPage);
-        ranges.push({ start: cursor, count: count });
+
+        if (isFirstPage && count === 0) {
+            ranges.push({ start: 0, count: 0, compactMeta: false, headerOnly: true });
+            pageIdx++;
+            continue;
+        }
+
+        ranges.push({ start: cursor, count: count, compactMeta: useCompactMeta, headerOnly: false });
         cursor += count;
         pageIdx++;
 
         if (pageIdx > 30) break;
     }
 
+    // Aturan anti-yatim halaman: jangan biarkan halaman terakhir hanya berisi 1 langkah
     if (ranges.length > 1) {
         var lastRange = ranges[ranges.length - 1];
         var prevRange = ranges[ranges.length - 2];
-        if (lastRange.count === 1 && prevRange.count > 2) {
+        if (!prevRange.headerOnly && lastRange.count === 1 && prevRange.count > 2) {
             prevRange.count -= 1;
             lastRange.start -= 1;
             lastRange.count += 1;
@@ -2509,7 +2654,7 @@ function lockRowExactHeight(tr, hPx) {
 function lockStaticTableRows(pageDiv) {
     var headRows = pageDiv.querySelectorAll('.sop-table thead tr');
     for (var h = 0; h < headRows.length; h++) {
-        var hh = Math.ceil(headRows[h].getBoundingClientRect().height) + 1;
+        var hh = Math.ceil(headRows[h].getBoundingClientRect().height);
         headRows[h].style.height = hh + 'px';
     }
     var connRows = pageDiv.querySelectorAll('.sop-table tbody tr.connector-row');
@@ -2521,7 +2666,7 @@ function lockStaticTableRows(pageDiv) {
 
 function balanceFullPageTableHeight(pageDiv) {
     lockStaticTableRows(pageDiv);
-    var maxBodyHeight = getPageMaxContentHeight(pageDiv);
+    var maxBodyHeight = getPageMaxContentHeight(pageDiv) - 2;
     var pageBody = pageDiv.querySelector('.page-body');
     if (!pageBody) return;
 
@@ -2558,7 +2703,7 @@ function balanceFullPageTableHeight(pageDiv) {
 
 function stabilizeLastPageRowHeights(pageDiv) {
     lockStaticTableRows(pageDiv);
-    var maxBodyHeight = getPageMaxContentHeight(pageDiv);
+    var maxBodyHeight = getPageMaxContentHeight(pageDiv) - 4;
     var pageBody = pageDiv.querySelector('.page-body');
     if (!pageBody) return;
 
@@ -2598,15 +2743,25 @@ function updatePreview() {
         var range = pageRanges[pageIdx];
         var startIdx = range.start;
         var endIdx = startIdx + range.count;
-        var isFullFlowPage = (pageIdx < flowPagesCount - 1);
+        var isFullFlowPage = (pageIdx < flowPagesCount - 1) && !range.headerOnly;
 
         var pageDiv = document.createElement('div');
-        pageDiv.className = 'a4-page' + (isFullFlowPage ? ' page-full' : ' page-last');
+        pageDiv.className = 'a4-page' +
+            (isFullFlowPage ? ' page-full' : ' page-last') +
+            (range.compactMeta ? ' compact-meta' : '');
         pageDiv.setAttribute('data-page-idx', pageIdx);
         pageDiv.setAttribute('data-start-idx', startIdx);
         pageDiv.setAttribute('data-end-idx', endIdx);
-        pageDiv.setAttribute('data-has-flow', '1');
 
+        // Halaman 1 khusus Identitas SOP (jika langkah 1 tidak muat tanpa terpotong)
+        if (range.headerOnly) {
+            pageDiv.setAttribute('data-has-flow', '0');
+            pageDiv.innerHTML = '<div class="page-body">' + buildHeaderPageOne(data) + '</div>';
+            container.appendChild(wrapPageInZoomShell(pageDiv));
+            continue;
+        }
+
+        pageDiv.setAttribute('data-has-flow', '1');
         var headerHtml = (pageIdx === 0) ? buildHeaderPageOne(data) : '';
         var rowsHtml = '';
 
@@ -2685,7 +2840,7 @@ function updatePreview() {
 }
 
 // ==========================================================================
-// MESIN PANAH SVG PRESISI + INLINE OFF-PAGE CONNECTOR (OPSI A)
+// MESIN PANAH SVG PRESISI + INLINE OFF-PAGE CONNECTOR + CLAMPING KETAT
 // ==========================================================================
 
 function drawConnectors(skipRezoom) {
@@ -2703,6 +2858,7 @@ function drawConnectors(skipRezoom) {
 
     for (var p = 0; p < pages.length; p++) {
         var pageDiv = pages[p];
+        var pageIdx = parseInt(pageDiv.getAttribute('data-page-idx'), 10);
         var tableWrap = pageDiv.querySelector('.sop-table-wrap');
         if (!tableWrap) continue;
 
@@ -2734,7 +2890,7 @@ function drawConnectors(skipRezoom) {
 
         var defs = document.createElementNS(svgNS, 'defs');
         var marker = document.createElementNS(svgNS, 'marker');
-        marker.setAttribute('id', 'arrowhead-' + p);
+        marker.setAttribute('id', 'arrowhead-' + pageIdx);
         marker.setAttribute('markerWidth', '7');
         marker.setAttribute('markerHeight', '7');
         marker.setAttribute('refX', '6.5');
@@ -2758,6 +2914,14 @@ function drawConnectors(skipRezoom) {
 
         var INLINE_PW = 20;
         var INLINE_PH = 19;
+
+        function clampX(x) {
+            return Math.max(pelZoneLeft + 2, Math.min(pelZoneRight - 2, x));
+        }
+
+        function clampY(y) {
+            return Math.max(theadBottom + 2, Math.min(wrapRect.height - 2, y));
+        }
 
         function markNodeSide(nodeId, side) {
             if (!nodeId || !side) return;
@@ -2807,7 +2971,7 @@ function drawConnectors(skipRezoom) {
         }
 
         function allocateVerticalX(preferredX, y1, y2, stepDir) {
-            var x = preferredX;
+            var x = clampX(preferredX);
             var dir = stepDir >= 0 ? 1 : -1;
             for (var attempt = 0; attempt < 20; attempt++) {
                 var clash = false;
@@ -2819,17 +2983,18 @@ function drawConnectors(skipRezoom) {
                     }
                 }
                 if (!clash) break;
-                x += dir * 7;
-                if (x < pelZoneLeft + 4 || x > pelZoneRight - 4) {
+                var nextX = x + dir * 7;
+                if (nextX < pelZoneLeft + 3 || nextX > pelZoneRight - 3) {
                     dir = -dir;
-                    x = preferredX + dir * 7 * (attempt + 1);
+                    nextX = clampX(preferredX + dir * 7 * (attempt + 1));
                 }
+                x = clampX(nextX);
             }
             return x;
         }
 
         function allocateHorizontalY(preferredY, x1, x2, stepDir) {
-            var y = preferredY;
+            var y = clampY(preferredY);
             var dir = stepDir >= 0 ? 1 : -1;
             for (var attempt = 0; attempt < 14; attempt++) {
                 var clash = false;
@@ -2841,7 +3006,7 @@ function drawConnectors(skipRezoom) {
                     }
                 }
                 if (!clash) break;
-                y += dir * 6;
+                y = clampY(y + dir * 6);
             }
             return y;
         }
@@ -2950,6 +3115,7 @@ function drawConnectors(skipRezoom) {
 
             for (var c = 0; c < candidates.length; c++) {
                 var cand = { x: candidates[c].x, y: candidates[c].y, anchor: candidates[c].anchor };
+                cand.y = Math.max(theadBottom + 10, Math.min(wrapRect.height - 3, cand.y));
                 var box = computeLabelBox(textStr, cand.x, cand.y, cand.anchor);
 
                 if (box.left < pelZoneLeft) {
@@ -2962,6 +3128,7 @@ function drawConnectors(skipRezoom) {
                 }
 
                 var score = c * 0.1;
+                if (box.top < theadBottom + 1 || box.bottom > wrapRect.height - 1) score += 90;
                 for (var lb = 0; lb < placedLabelBoxes.length; lb++) {
                     if (boxesOverlap(box, placedLabelBoxes[lb])) score += 120;
                 }
@@ -2984,8 +3151,8 @@ function drawConnectors(skipRezoom) {
         function placeInlineArrowLabel(textStr, x1, y1, x2, y2) {
             if (!textStr) return;
             var midX = (x1 + x2) / 2;
-            var topY = Math.min(y1, y2) - 4;
-            var botY = Math.max(y1, y2) + 11;
+            var topY = Math.max(theadBottom + 10, Math.min(y1, y2) - 4);
+            var botY = Math.min(wrapRect.height - 3, Math.max(y1, y2) + 11);
             var candidates = [
                 { x: midX, y: topY, anchor: 'middle' },
                 { x: midX, y: botY, anchor: 'middle' }
@@ -3008,7 +3175,7 @@ function drawConnectors(skipRezoom) {
                 }
 
                 var score = c * 0.1;
-                if (box.top < theadBottom + 1) score += 80;
+                if (box.top < theadBottom + 1 || box.bottom > wrapRect.height - 1) score += 90;
                 for (var lb = 0; lb < placedLabelBoxes.length; lb++) {
                     if (boxesOverlap(box, placedLabelBoxes[lb])) score += 120;
                 }
@@ -3132,7 +3299,7 @@ function drawConnectors(skipRezoom) {
             path.setAttribute('stroke-width', '1.15');
             path.setAttribute('stroke-linejoin', 'miter');
             path.setAttribute('fill', 'none');
-            path.setAttribute('marker-end', 'url(#arrowhead-' + p + ')');
+            path.setAttribute('marker-end', 'url(#arrowhead-' + pageIdx + ')');
             svg.appendChild(path);
         }
 
@@ -3297,7 +3464,7 @@ function drawConnectors(skipRezoom) {
                                 { x: enterX, y: b2.top }
                             ];
                         } else {
-                            var stubX = goRight ? (startX + 6) : (startX - 6);
+                            var stubX = clampX(goRight ? (startX + 6) : (startX - 6));
                             pts = [
                                 { x: startX, y: b1.cy },
                                 { x: stubX, y: b1.cy },
@@ -3517,8 +3684,8 @@ function drawConnectors(skipRezoom) {
             return null;
         }
 
-        if (p > 0 && endIdx > startIdx) {
-            var inEl = document.getElementById('offpage-in-' + p);
+        if (pageIdx > 0 && endIdx > startIdx) {
+            var inEl = document.getElementById('offpage-in-' + pageIdx);
             var firstStepEl = document.getElementById('shape-' + startIdx);
             if (inEl && firstStepEl) {
                 connectElements(inEl, firstStepEl, { isAdjacent: true, exitPort: 'bottom' });
@@ -3541,12 +3708,12 @@ function drawConnectors(skipRezoom) {
                     : Math.max(0, i - 1);
                 var lbl2 = (s.q2 && s.q2.trim()) ? s.q2.trim() : 'Tidak';
 
-                var primaryOut = plan.primaryByBreak[p] || null;
+                var primaryOut = plan.primaryByBreak[pageIdx] || null;
                 var el1 = null;
                 if (t1 >= startIdx && t1 < endIdx && t1 !== i) {
                     el1 = document.getElementById('shape-' + t1);
                 } else if (primaryOut && primaryOut.fromIdx === i && primaryOut.branch === 1) {
-                    el1 = document.getElementById('offpage-out-' + p);
+                    el1 = document.getElementById('offpage-out-' + pageIdx);
                 }
                 var inLink1 = el1 ? null : findInlineLinkFor(i, 1);
 
@@ -3554,12 +3721,12 @@ function drawConnectors(skipRezoom) {
                 if (t2 >= startIdx && t2 < endIdx && t2 !== i && t2 !== t1) {
                     el2 = document.getElementById('shape-' + t2);
                 } else if (primaryOut && primaryOut.fromIdx === i && primaryOut.branch === 2) {
-                    el2 = document.getElementById('offpage-out-' + p);
+                    el2 = document.getElementById('offpage-out-' + pageIdx);
                 }
                 var inLink2 = el2 ? null : findInlineLinkFor(i, 2);
 
-                var isAdj1 = (t1 === i + 1) || (el1 && el1.id === 'offpage-out-' + p);
-                var isAdj2 = (t2 === i + 1) || (el2 && el2.id === 'offpage-out-' + p);
+                var isAdj1 = (t1 === i + 1) || (el1 && el1.id === 'offpage-out-' + pageIdx);
+                var isAdj2 = (t2 === i + 1) || (el2 && el2.id === 'offpage-out-' + pageIdx);
 
                 if (el1 && el2) {
                     var ports = chooseDecisionPorts(curEl, el1, el2, isAdj1, isAdj2);
@@ -3622,13 +3789,13 @@ function drawConnectors(skipRezoom) {
                     nextIdx = parseInt(s.nextTarget, 10) - 1;
                 }
 
-                var primaryStepOut = plan.primaryByBreak[p] || null;
+                var primaryStepOut = plan.primaryByBreak[pageIdx] || null;
                 if (nextIdx >= startIdx && nextIdx < endIdx && nextIdx !== i) {
                     connectElements(curEl, document.getElementById('shape-' + nextIdx), {
                         isAdjacent: (nextIdx === i + 1)
                     });
                 } else if (primaryStepOut && primaryStepOut.fromIdx === i && primaryStepOut.branch === 0) {
-                    var outEl = document.getElementById('offpage-out-' + p);
+                    var outEl = document.getElementById('offpage-out-' + pageIdx);
                     if (outEl) {
                         connectElements(curEl, outEl, { isAdjacent: true, exitPort: 'bottom' });
                     }
@@ -3643,7 +3810,7 @@ function drawConnectors(skipRezoom) {
 
         for (var il = 0; il < plan.inlineLinks.length; il++) {
             var incLink = plan.inlineLinks[il];
-            if (incLink.toPage === p) {
+            if (incLink.toPage === pageIdx) {
                 var targetEl = document.getElementById('shape-' + incLink.toIdx);
                 if (targetEl) {
                     drawInlineIncoming(targetEl, incLink);

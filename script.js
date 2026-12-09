@@ -2911,9 +2911,11 @@ function drawConnectors(skipRezoom) {
         var allShapeBoxes = [];
         var usedEntryCounts = {};
         var usedNodeSides = {};
+        var reservedForInlineIn = {};
 
         var INLINE_PW = 20;
         var INLINE_PH = 19;
+        var INLINE_MIN_NEED = INLINE_PW + 14;
 
         function clampX(x) {
             return Math.max(pelZoneLeft + 2, Math.min(pelZoneRight - 2, x));
@@ -2955,11 +2957,28 @@ function drawConnectors(skipRezoom) {
         for (var ps = 0; ps < pageShapes.length; ps++) {
             var sb = getBox(pageShapes[ps]);
             allShapeBoxes.push({
+                id: sb.id,
                 left: sb.left - 3,
                 right: sb.right + 3,
                 top: sb.top - 3,
                 bottom: sb.bottom + 3
             });
+        }
+
+        // Pra-reservasi sisi masuk bagi langkah yang menerima konektor inline lintas halaman (misal B -> Langkah 5)
+        for (var pre = 0; pre < plan.inlineLinks.length; pre++) {
+            var preLink = plan.inlineLinks[pre];
+            if (preLink.toPage !== pageIdx) continue;
+            var preTargetEl = document.getElementById('shape-' + preLink.toIdx);
+            if (!preTargetEl) continue;
+            var pb = getBox(preTargetEl);
+            var spLeft = pb.left - pelZoneLeft;
+            var spRight = pelZoneRight - pb.right;
+            if (spLeft < INLINE_MIN_NEED && spRight >= INLINE_MIN_NEED) {
+                reservedForInlineIn[pb.id] = 'right';
+            } else if (spRight < INLINE_MIN_NEED && spLeft >= INLINE_MIN_NEED) {
+                reservedForInlineIn[pb.id] = 'left';
+            }
         }
 
         function intervalsOverlap(a1, a2, b1, b2, pad) {
@@ -2970,10 +2989,60 @@ function drawConnectors(skipRezoom) {
             return maxA >= minB && maxB >= minA;
         }
 
-        function allocateVerticalX(preferredX, y1, y2, stepDir) {
+        function segmentHitsAnyShape(x1, y1, x2, y2, ignoreIds) {
+            var minX = Math.min(x1, x2);
+            var maxX = Math.max(x1, x2);
+            var minY = Math.min(y1, y2);
+            var maxY = Math.max(y1, y2);
+            for (var i = 0; i < allShapeBoxes.length; i++) {
+                var box = allShapeBoxes[i];
+                if (ignoreIds && box.id && ignoreIds.indexOf(box.id) !== -1) continue;
+                if (!(maxX < box.left || minX > box.right || maxY < box.top || minY > box.bottom)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function segmentOverlapsSameAxisLane(x1, y1, x2, y2) {
+            if (Math.abs(x1 - x2) < 1.2) {
+                for (var v = 0; v < usedVerticalLanes.length; v++) {
+                    var vl = usedVerticalLanes[v];
+                    if (Math.abs(vl.x - x1) < 5.5 && intervalsOverlap(y1, y2, vl.y1, vl.y2, 3)) {
+                        return true;
+                    }
+                }
+            } else if (Math.abs(y1 - y2) < 1.2) {
+                for (var h = 0; h < usedHorizontalLanes.length; h++) {
+                    var hl = usedHorizontalLanes[h];
+                    if (Math.abs(hl.y - y1) < 5.5 && intervalsOverlap(x1, x2, hl.x1, hl.x2, 3)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        function boxHitsAnyLane(box) {
+            for (var v = 0; v < usedVerticalLanes.length; v++) {
+                var vl = usedVerticalLanes[v];
+                if (vl.x >= box.left && vl.x <= box.right && intervalsOverlap(vl.y1, vl.y2, box.top, box.bottom, 1)) {
+                    return true;
+                }
+            }
+            for (var h = 0; h < usedHorizontalLanes.length; h++) {
+                var hl = usedHorizontalLanes[h];
+                if (hl.y >= box.top && hl.y <= box.bottom && intervalsOverlap(hl.x1, hl.x2, box.left, box.right, 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function allocateVerticalX(preferredX, y1, y2, stepDir, ignoreIds) {
             var x = clampX(preferredX);
             var dir = stepDir >= 0 ? 1 : -1;
-            for (var attempt = 0; attempt < 20; attempt++) {
+            for (var attempt = 0; attempt < 24; attempt++) {
                 var clash = false;
                 for (var u = 0; u < usedVerticalLanes.length; u++) {
                     var lane = usedVerticalLanes[u];
@@ -2981,6 +3050,9 @@ function drawConnectors(skipRezoom) {
                         clash = true;
                         break;
                     }
+                }
+                if (!clash && segmentHitsAnyShape(x, y1, x, y2, ignoreIds)) {
+                    clash = true;
                 }
                 if (!clash) break;
                 var nextX = x + dir * 7;
@@ -2993,10 +3065,10 @@ function drawConnectors(skipRezoom) {
             return x;
         }
 
-        function allocateHorizontalY(preferredY, x1, x2, stepDir) {
+        function allocateHorizontalY(preferredY, x1, x2, stepDir, ignoreIds) {
             var y = clampY(preferredY);
             var dir = stepDir >= 0 ? 1 : -1;
-            for (var attempt = 0; attempt < 14; attempt++) {
+            for (var attempt = 0; attempt < 18; attempt++) {
                 var clash = false;
                 for (var u = 0; u < usedHorizontalLanes.length; u++) {
                     var lane = usedHorizontalLanes[u];
@@ -3005,8 +3077,16 @@ function drawConnectors(skipRezoom) {
                         break;
                     }
                 }
+                if (!clash && segmentHitsAnyShape(x1, y, x2, y, ignoreIds)) {
+                    clash = true;
+                }
                 if (!clash) break;
-                y = clampY(y + dir * 6);
+                var nextY = y + dir * 6;
+                if (nextY < theadBottom + 3 || nextY > wrapRect.height - 3) {
+                    dir = -dir;
+                    nextY = clampY(preferredY + dir * 6 * (attempt + 1));
+                }
+                y = clampY(nextY);
             }
             return y;
         }
@@ -3226,6 +3306,7 @@ function drawConnectors(skipRezoom) {
 
             svg.appendChild(g);
             allShapeBoxes.push({
+                id: 'inline-pent-' + allShapeBoxes.length,
                 left: px - 2,
                 right: px + INLINE_PW + 2,
                 top: py - 2,
@@ -3242,7 +3323,8 @@ function drawConnectors(skipRezoom) {
             };
         }
 
-        function findFreeInlinePosition(anchorBox, side, gap) {
+        // Mencari posisi bebas bagi segi lima inline (menghindari simbol lain DAN garis panah aktif)
+        function findFreeInlinePosition(anchorBox, side, gap, customBasePy) {
             var px = (side === 'right')
                 ? (anchorBox.right + gap)
                 : (anchorBox.left - gap - INLINE_PW);
@@ -3254,34 +3336,45 @@ function drawConnectors(skipRezoom) {
                 px = Math.min(anchorBox.left - INLINE_PW - 10, pelZoneLeft);
             }
 
-            var basePy = anchorBox.cy - 8.5;
-            var dyOffsets = [0, -14, 14, -24, 24, -34, 34];
+            var basePy = (typeof customBasePy === 'number') ? customBasePy : (anchorBox.cy - 8.5);
+            var dyOffsets = [0, -16, 16, -26, 26, -36, 36];
+            var dxShifts = [0, (side === 'right' ? 14 : -14), (side === 'right' ? 26 : -26)];
             var minPy = theadBottom + 2;
             var maxPy = Math.max(minPy, wrapRect.height - INLINE_PH - 2);
 
-            var bestPy = Math.max(minPy, Math.min(maxPy, basePy));
-            for (var d = 0; d < dyOffsets.length; d++) {
-                var candPy = Math.max(minPy, Math.min(maxPy, basePy + dyOffsets[d]));
-                var candBox = {
-                    left: px - 2,
-                    right: px + INLINE_PW + 2,
-                    top: candPy - 2,
-                    bottom: candPy + INLINE_PH + 2
-                };
-                var hit = false;
-                for (var sIdx = 0; sIdx < allShapeBoxes.length; sIdx++) {
-                    if (boxesOverlap(candBox, allShapeBoxes[sIdx])) {
-                        hit = true;
-                        break;
+            var bestPos = { px: px, py: Math.max(minPy, Math.min(maxPy, basePy)) };
+            var bestScore = 999999;
+
+            for (var xIdx = 0; xIdx < dxShifts.length; xIdx++) {
+                var candPx = px + dxShifts[xIdx];
+                if (candPx < pelZoneLeft || candPx + INLINE_PW > pelZoneRight) continue;
+                if (side === 'right' && candPx < anchorBox.right + 10) continue;
+                if (side === 'left' && candPx + INLINE_PW > anchorBox.left - 10) continue;
+
+                for (var d = 0; d < dyOffsets.length; d++) {
+                    var candPy = Math.max(minPy, Math.min(maxPy, basePy + dyOffsets[d]));
+                    var candBox = {
+                        left: candPx - 2,
+                        right: candPx + INLINE_PW + 2,
+                        top: candPy - 2,
+                        bottom: candPy + INLINE_PH + 2
+                    };
+
+                    var score = xIdx * 10 + d * 2;
+                    for (var sIdx = 0; sIdx < allShapeBoxes.length; sIdx++) {
+                        if (boxesOverlap(candBox, allShapeBoxes[sIdx])) score += 200;
                     }
-                }
-                if (!hit) {
-                    bestPy = candPy;
-                    break;
+                    if (boxHitsAnyLane(candBox)) score += 100;
+
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestPos = { px: candPx, py: candPy };
+                    }
+                    if (score === 0) return bestPos;
                 }
             }
 
-            return { px: px, py: bestPy };
+            return bestPos;
         }
 
         function appendArrowPath(pts) {
@@ -3317,13 +3410,12 @@ function drawConnectors(skipRezoom) {
             var b = getBox(curEl);
             var spaceRight = pelZoneRight - b.right;
             var spaceLeft = b.left - pelZoneLeft;
-            var minNeed = INLINE_PW + 14;
 
             var side = preferredSide;
-            if (side === 'right' && spaceRight < minNeed && spaceLeft >= minNeed) side = 'left';
-            else if (side === 'left' && spaceLeft < minNeed && spaceRight >= minNeed) side = 'right';
+            if (side === 'right' && spaceRight < INLINE_MIN_NEED && spaceLeft >= INLINE_MIN_NEED) side = 'left';
+            else if (side === 'left' && spaceLeft < INLINE_MIN_NEED && spaceRight >= INLINE_MIN_NEED) side = 'right';
             else if (side !== 'left' && side !== 'right') {
-                side = (spaceRight >= minNeed || spaceRight >= spaceLeft) ? 'right' : 'left';
+                side = (spaceRight >= INLINE_MIN_NEED || spaceRight >= spaceLeft) ? 'right' : 'left';
             }
 
             var avail = (side === 'right') ? spaceRight : spaceLeft;
@@ -3337,7 +3429,7 @@ function drawConnectors(skipRezoom) {
             var endX = (side === 'right') ? pBox.left : pBox.right;
             var pts;
 
-            if (Math.abs(pBox.cy - b.cy) < 1.5) {
+            if (Math.abs(pBox.cy - b.cy) < 1.5 && !segmentOverlapsSameAxisLane(startX, b.cy, endX, b.cy)) {
                 pts = [
                     { x: startX, y: b.cy },
                     { x: endX, y: b.cy }
@@ -3365,33 +3457,72 @@ function drawConnectors(skipRezoom) {
             var b = getBox(targetEl);
             var spaceRight = pelZoneRight - b.right;
             var spaceLeft = b.left - pelZoneLeft;
-            var minNeed = INLINE_PW + 14;
-
             var nodeUsed = usedNodeSides[b.id] || {};
-            var side = 'left';
 
-            if (!nodeUsed.left && spaceLeft >= minNeed) {
-                side = 'left';
-            } else if (!nodeUsed.right && spaceRight >= minNeed) {
-                side = 'right';
+            var entryMode = 'left'; // 'left' | 'right' | 'top'
+            var placeSide = 'left';
+
+            if (!nodeUsed.left && spaceLeft >= INLINE_MIN_NEED) {
+                entryMode = 'left';
+                placeSide = 'left';
+            } else if (!nodeUsed.right && spaceRight >= INLINE_MIN_NEED) {
+                entryMode = 'right';
+                placeSide = 'right';
+            } else if (!nodeUsed.top) {
+                // Jika kedua sisi horizontal terpakai atau sempit, masuk rapi lewat sisi ATAS target
+                entryMode = 'top';
+                placeSide = (spaceRight >= spaceLeft) ? 'right' : 'left';
             } else if (spaceLeft >= spaceRight) {
-                side = 'left';
+                entryMode = 'left';
+                placeSide = 'left';
             } else {
-                side = 'right';
+                entryMode = 'right';
+                placeSide = 'right';
             }
 
-            var avail = (side === 'right') ? spaceRight : spaceLeft;
+            var avail = (placeSide === 'right') ? spaceRight : spaceLeft;
             var gap = Math.max(12, Math.min(18, avail - INLINE_PW - 2));
 
-            var pos = findFreeInlinePosition(b, side, gap);
+            if (entryMode === 'top') {
+                var baseTopPy = Math.max(theadBottom + 2, b.top - INLINE_PH - 4);
+                var posTop = findFreeInlinePosition(b, placeSide, gap, baseTopPy);
+                var pBoxTop = drawInlinePentagon(posTop.px, posTop.py, link.code);
+                var sXTop = (placeSide === 'right') ? pBoxTop.left : pBoxTop.right;
+                var enterXTop = b.cx + claimEntryOffset(b.id, 'top');
+                var routeY = allocateHorizontalY(Math.min(pBoxTop.cy, b.top - 7), sXTop, enterXTop, -1, [b.id]);
+
+                var ptsTop;
+                if (Math.abs(routeY - pBoxTop.cy) < 1.5) {
+                    ptsTop = [
+                        { x: sXTop, y: pBoxTop.cy },
+                        { x: enterXTop, y: pBoxTop.cy },
+                        { x: enterXTop, y: b.top }
+                    ];
+                } else {
+                    var stepX = (placeSide === 'right') ? (sXTop - 5) : (sXTop + 5);
+                    ptsTop = [
+                        { x: sXTop, y: pBoxTop.cy },
+                        { x: stepX, y: pBoxTop.cy },
+                        { x: stepX, y: routeY },
+                        { x: enterXTop, y: routeY },
+                        { x: enterXTop, y: b.top }
+                    ];
+                }
+
+                appendArrowPath(ptsTop);
+                markNodeSide(b.id, 'top');
+                return;
+            }
+
+            var pos = findFreeInlinePosition(b, placeSide, gap);
             var pBox = drawInlinePentagon(pos.px, pos.py, link.code);
 
-            var startX = (side === 'left') ? pBox.right : pBox.left;
-            var endX = (side === 'left') ? b.left : b.right;
-            var endY = b.cy + claimEntryOffset(b.id, side);
+            var startX = (placeSide === 'left') ? pBox.right : pBox.left;
+            var endX = (placeSide === 'left') ? b.left : b.right;
+            var endY = b.cy + claimEntryOffset(b.id, placeSide);
             var pts;
 
-            if (Math.abs(pBox.cy - endY) < 1.5) {
+            if (Math.abs(pBox.cy - endY) < 1.5 && !segmentOverlapsSameAxisLane(startX, endY, endX, endY)) {
                 pts = [
                     { x: startX, y: endY },
                     { x: endX, y: endY }
@@ -3407,7 +3538,7 @@ function drawConnectors(skipRezoom) {
             }
 
             appendArrowPath(pts);
-            markNodeSide(b.id, side);
+            markNodeSide(b.id, placeSide);
         }
 
         function connectElements(el1, el2, opts) {
@@ -3416,6 +3547,7 @@ function drawConnectors(skipRezoom) {
 
             var b1 = getBox(el1);
             var b2 = getBox(el2);
+            var ignoreIds = [b1.id, b2.id];
             var sameCol = Math.abs(b1.cx - b2.cx) < 2.5;
             var isBackward = b2.cy <= b1.cy;
             var isAdjacent = !!opts.isAdjacent;
@@ -3432,7 +3564,7 @@ function drawConnectors(skipRezoom) {
                         { x: b2.cx, y: b2.top }
                     ];
                 } else if (!sameCol && isAdjacent && forceExitPort === 'bottom') {
-                    var gapMidY = allocateHorizontalY((b1.bottom + b2.top) / 2, b1.cx, b2.cx, 1);
+                    var gapMidY = allocateHorizontalY((b1.bottom + b2.top) / 2, b1.cx, b2.cx, 1, ignoreIds);
                     var targetX = b2.cx + claimEntryOffset(b2.id, 'top');
                     pts = [
                         { x: b1.cx, y: b1.bottom },
@@ -3446,8 +3578,8 @@ function drawConnectors(skipRezoom) {
                     var enterX = b2.cx + claimEntryOffset(b2.id, 'top');
 
                     if ((goRight && enterX < startX + 4) || (!goRight && enterX > startX - 4)) {
-                        var turnX = allocateVerticalX(goRight ? b1.right + 11 : b1.left - 11, b1.cy, b2.top, goRight ? 1 : -1);
-                        var midTurnY = allocateHorizontalY((b1.bottom + b2.top) / 2, turnX, enterX, 1);
+                        var turnX = allocateVerticalX(goRight ? b1.right + 11 : b1.left - 11, b1.cy, b2.top, goRight ? 1 : -1, ignoreIds);
+                        var midTurnY = allocateHorizontalY((b1.bottom + b2.top) / 2, turnX, enterX, 1, ignoreIds);
                         pts = [
                             { x: startX, y: b1.cy },
                             { x: turnX, y: b1.cy },
@@ -3456,7 +3588,7 @@ function drawConnectors(skipRezoom) {
                             { x: enterX, y: b2.top }
                         ];
                     } else {
-                        var exitY = allocateHorizontalY(b1.cy, startX, enterX, 1);
+                        var exitY = allocateHorizontalY(b1.cy, startX, enterX, 1, ignoreIds);
                         if (Math.abs(exitY - b1.cy) < 0.8) {
                             pts = [
                                 { x: startX, y: b1.cy },
@@ -3479,7 +3611,7 @@ function drawConnectors(skipRezoom) {
                     if (useRight) {
                         var prefRX = Math.min(b1.tdRight - 4, b1.right + 11);
                         if (prefRX <= b1.right + 4) prefRX = b1.right + 10;
-                        var rx = allocateVerticalX(prefRX, b1.cy, b2.cy, 1);
+                        var rx = allocateVerticalX(prefRX, b1.cy, b2.cy, 1, ignoreIds);
                         var eyR = b2.cy + claimEntryOffset(b2.id, 'right');
                         pts = [
                             { x: b1.right, y: b1.cy },
@@ -3490,7 +3622,7 @@ function drawConnectors(skipRezoom) {
                     } else {
                         var prefLX = Math.max(b1.tdLeft + 4, b1.left - 11);
                         if (prefLX >= b1.left - 4) prefLX = b1.left - 10;
-                        var lx = allocateVerticalX(prefLX, b1.cy, b2.cy, -1);
+                        var lx = allocateVerticalX(prefLX, b1.cy, b2.cy, -1, ignoreIds);
                         var eyL = b2.cy + claimEntryOffset(b2.id, 'left');
                         pts = [
                             { x: b1.left, y: b1.cy },
@@ -3500,44 +3632,78 @@ function drawConnectors(skipRezoom) {
                         ];
                     }
                 } else {
+                    // Melompati baris ke kolom berbeda
                     var toRight = b2.cx > b1.cx;
                     if (forceExitPort === 'bottom') {
-                        var dropY = allocateHorizontalY(b1.bottom + 8, b1.cx, b2.cx, 1);
-                        var prefCorr = toRight ? Math.min(b2.left - 9, b2.tdLeft + 6) : Math.max(b2.right + 9, b2.tdRight - 6);
-                        var cxLane = allocateVerticalX(prefCorr, dropY, b2.cy, toRight ? -1 : 1);
                         var tSideB = toRight ? 'left' : 'right';
+                        var targetEdgeX = toRight ? b2.left : b2.right;
                         var ey = b2.cy + claimEntryOffset(b2.id, tSideB);
-                        pts = [
-                            { x: b1.cx, y: b1.bottom },
-                            { x: b1.cx, y: dropY },
-                            { x: cxLane, y: dropY },
-                            { x: cxLane, y: ey },
-                            { x: toRight ? b2.left : b2.right, y: ey }
-                        ];
+
+                        // Prioritaskan rute siku-L bersih (bawah -> samping) jika jalur vertikal & horizontal bebas halangan
+                        var lVertFree = !segmentHitsAnyShape(b1.cx, b1.bottom + 2, b1.cx, ey, ignoreIds) &&
+                            !segmentOverlapsSameAxisLane(b1.cx, b1.bottom + 2, b1.cx, ey);
+                        var lHorzFree = !segmentHitsAnyShape(b1.cx, ey, targetEdgeX, ey, ignoreIds) &&
+                            !segmentOverlapsSameAxisLane(b1.cx, ey, targetEdgeX, ey);
+
+                        if (lVertFree && lHorzFree) {
+                            pts = [
+                                { x: b1.cx, y: b1.bottom },
+                                { x: b1.cx, y: ey },
+                                { x: targetEdgeX, y: ey }
+                            ];
+                        } else {
+                            var dropY = allocateHorizontalY(b1.bottom + 8, b1.cx, b2.cx, 1, ignoreIds);
+                            var prefCorr = toRight
+                                ? Math.min(b2.left - 9, b2.tdLeft + 6)
+                                : Math.max(b2.right + 9, b2.tdRight - 6);
+                            var cxLane = allocateVerticalX(prefCorr, dropY, ey, toRight ? -1 : 1, ignoreIds);
+                            pts = [
+                                { x: b1.cx, y: b1.bottom },
+                                { x: b1.cx, y: dropY },
+                                { x: cxLane, y: dropY },
+                                { x: cxLane, y: ey },
+                                { x: targetEdgeX, y: ey }
+                            ];
+                        }
                     } else {
                         var exitSideR = (forceExitPort === 'right') || (!forceExitPort && toRight);
                         var sX = exitSideR ? b1.right : b1.left;
                         var prefLane = toRight
                             ? Math.min(b2.left - 9, b2.tdLeft + 6)
                             : Math.max(b2.right + 9, b2.tdRight - 6);
-                        var vLane = allocateVerticalX(prefLane, b1.cy, b2.cy, toRight ? -1 : 1);
+                        var vLane = allocateVerticalX(prefLane, b1.cy, b2.cy, toRight ? -1 : 1, ignoreIds);
                         var tSide = toRight ? 'left' : 'right';
                         var tY = b2.cy + claimEntryOffset(b2.id, tSide);
-                        pts = [
-                            { x: sX, y: b1.cy },
-                            { x: vLane, y: b1.cy },
-                            { x: vLane, y: tY },
-                            { x: toRight ? b2.left : b2.right, y: tY }
-                        ];
+                        var hExitY = allocateHorizontalY(b1.cy, sX, vLane, 1, ignoreIds);
+
+                        if (Math.abs(hExitY - b1.cy) < 0.8) {
+                            pts = [
+                                { x: sX, y: b1.cy },
+                                { x: vLane, y: b1.cy },
+                                { x: vLane, y: tY },
+                                { x: toRight ? b2.left : b2.right, y: tY }
+                            ];
+                        } else {
+                            var hStubX = clampX(exitSideR ? (sX + 6) : (sX - 6));
+                            pts = [
+                                { x: sX, y: b1.cy },
+                                { x: hStubX, y: b1.cy },
+                                { x: hStubX, y: hExitY },
+                                { x: vLane, y: hExitY },
+                                { x: vLane, y: tY },
+                                { x: toRight ? b2.left : b2.right, y: tY }
+                            ];
+                        }
                     }
                 }
             } else {
+                // Alur balik ke atas (loopback)
                 var useLeftBack = (forceExitPort === 'left') || (!forceExitPort && b2.cx < b1.cx - 3);
                 if (useLeftBack) {
                     var minLeft = Math.min(b1.left, b2.left);
                     var prefBackL = Math.max(Math.min(b1.tdLeft, b2.tdLeft) + 4, minLeft - 11);
                     if (prefBackL >= minLeft - 4) prefBackL = minLeft - 10;
-                    var backLX = allocateVerticalX(prefBackL, b2.cy, b1.cy, -1);
+                    var backLX = allocateVerticalX(prefBackL, b2.cy, b1.cy, -1, ignoreIds);
                     var enterLY = b2.cy + claimEntryOffset(b2.id, 'left');
                     pts = [
                         { x: b1.left, y: b1.cy },
@@ -3549,7 +3715,7 @@ function drawConnectors(skipRezoom) {
                     var maxRight = Math.max(b1.right, b2.right);
                     var prefBackR = Math.min(Math.max(b1.tdRight, b2.tdRight) - 4, maxRight + 11);
                     if (prefBackR <= maxRight + 4) prefBackR = maxRight + 10;
-                    var backRX = allocateVerticalX(prefBackR, b2.cy, b1.cy, 1);
+                    var backRX = allocateVerticalX(prefBackR, b2.cy, b1.cy, 1, ignoreIds);
                     var enterRY = b2.cy + claimEntryOffset(b2.id, 'right');
                     pts = [
                         { x: b1.right, y: b1.cy },
@@ -3559,7 +3725,7 @@ function drawConnectors(skipRezoom) {
                     ];
                 } else {
                     var prefUpR = Math.min(b2.left - 9, b2.tdLeft + 6);
-                    var upRX = allocateVerticalX(prefUpR, b2.cy, b1.cy, -1);
+                    var upRX = allocateVerticalX(prefUpR, b2.cy, b1.cy, -1, ignoreIds);
                     var enterUpY = b2.cy + claimEntryOffset(b2.id, 'left');
                     pts = [
                         { x: b1.right, y: b1.cy },
@@ -3597,6 +3763,7 @@ function drawConnectors(skipRezoom) {
             var bc = getBox(curEl);
             var b1 = el1 ? getBox(el1) : null;
             var b2 = el2 ? getBox(el2) : null;
+            var reservedSide = reservedForInlineIn[bc.id] || '';
 
             function relPos(b) {
                 if (!b) return 'none';
@@ -3642,6 +3809,16 @@ function drawConnectors(skipRezoom) {
                 else p2 = (p1 !== 'bottom') ? 'bottom' : 'right';
             }
 
+            // Hindari sisi yang dipesan untuk konektor inline masuk bila masih ada port bebas
+            if (reservedSide) {
+                var altPorts = ['bottom', 'left', 'right'].filter(function (pt) { return pt !== reservedSide; });
+                if (p1 === reservedSide && p2 !== reservedSide) {
+                    p1 = (altPorts[0] !== p2) ? altPorts[0] : altPorts[1];
+                } else if (p2 === reservedSide && p1 !== reservedSide) {
+                    p2 = (altPorts[0] !== p1) ? altPorts[0] : altPorts[1];
+                }
+            }
+
             if (p1 === p2) {
                 p2 = (p1 === 'bottom') ? 'right' : 'bottom';
             }
@@ -3653,7 +3830,6 @@ function drawConnectors(skipRezoom) {
             var bs = getBox(elSame);
             var spaceRight = pelZoneRight - bc.right;
             var spaceLeft = bc.left - pelZoneLeft;
-            var minNeed = INLINE_PW + 14;
 
             var dx = bs.cx - bc.cx;
             var dy = bs.cy - bc.cy;
@@ -3661,18 +3837,18 @@ function drawConnectors(skipRezoom) {
             if (Math.abs(dx) < 3 && dy > 0) {
                 return {
                     pSame: 'bottom',
-                    pInline: (spaceRight >= minNeed || spaceRight >= spaceLeft) ? 'right' : 'left'
+                    pInline: (spaceRight >= INLINE_MIN_NEED || spaceRight >= spaceLeft) ? 'right' : 'left'
                 };
             }
             if (Math.abs(dx) < 3 && dy <= 0) {
-                if (spaceLeft >= minNeed) return { pSame: 'right', pInline: 'left' };
+                if (spaceLeft >= INLINE_MIN_NEED) return { pSame: 'right', pInline: 'left' };
                 return { pSame: 'left', pInline: 'right' };
             }
             if (dx > 0) {
-                if (spaceLeft >= minNeed) return { pSame: 'right', pInline: 'left' };
+                if (spaceLeft >= INLINE_MIN_NEED) return { pSame: 'right', pInline: 'left' };
                 return { pSame: 'bottom', pInline: 'right' };
             }
-            if (spaceRight >= minNeed) return { pSame: 'left', pInline: 'right' };
+            if (spaceRight >= INLINE_MIN_NEED) return { pSame: 'left', pInline: 'right' };
             return { pSame: 'bottom', pInline: 'left' };
         }
 
@@ -3684,6 +3860,7 @@ function drawConnectors(skipRezoom) {
             return null;
         }
 
+        // 1. Panah dari Off-Page Connector MASUK (primer) -> langkah pertama halaman ini
         if (pageIdx > 0 && endIdx > startIdx) {
             var inEl = document.getElementById('offpage-in-' + pageIdx);
             var firstStepEl = document.getElementById('shape-' + startIdx);
@@ -3692,6 +3869,7 @@ function drawConnectors(skipRezoom) {
             }
         }
 
+        // 2. Panah antar langkah & Off-Page Connector KELUAR pada halaman ini
         for (var i = startIdx; i < endIdx; i++) {
             var s = stepsList[i];
             var curEl = document.getElementById('shape-' + i);
@@ -3762,8 +3940,8 @@ function drawConnectors(skipRezoom) {
                     drawInlineOutgoing(curEl, inLink1, mix2.pInline);
                 } else if (inLink1 && inLink2) {
                     var bcBoth = getBox(curEl);
-                    var canR = (pelZoneRight - bcBoth.right) >= (INLINE_PW + 14);
-                    var canL = (bcBoth.left - pelZoneLeft) >= (INLINE_PW + 14);
+                    var canR = (pelZoneRight - bcBoth.right) >= INLINE_MIN_NEED;
+                    var canL = (bcBoth.left - pelZoneLeft) >= INLINE_MIN_NEED;
                     if (canR && canL) {
                         drawInlineOutgoing(curEl, inLink1, 'right');
                         drawInlineOutgoing(curEl, inLink2, 'left');
@@ -3784,6 +3962,7 @@ function drawConnectors(skipRezoom) {
                     drawInlineOutgoing(curEl, inLink2, 'right');
                 }
             } else {
+                // Langkah KOTAK (process) atau Terminator Mulai (start)
                 var nextIdx = i + 1;
                 if (s.jenis === 'process' && s.nextTarget !== undefined && String(s.nextTarget).trim() !== '' && !isNaN(s.nextTarget)) {
                     nextIdx = parseInt(s.nextTarget, 10) - 1;
@@ -3791,8 +3970,32 @@ function drawConnectors(skipRezoom) {
 
                 var primaryStepOut = plan.primaryByBreak[pageIdx] || null;
                 if (nextIdx >= startIdx && nextIdx < endIdx && nextIdx !== i) {
-                    connectElements(curEl, document.getElementById('shape-' + nextIdx), {
-                        isAdjacent: (nextIdx === i + 1)
+                    var targetNodeEl = document.getElementById('shape-' + nextIdx);
+                    var chosenExit = '';
+                    var reservedOnCur = reservedForInlineIn[curEl.id] || '';
+
+                    // Jika sisi keluar default (kanan/kiri) dipesan oleh konektor inline masuk (misal B -> Langkah 5),
+                    // alihkan panah keluar (misal Langkah 5 -> Langkah 7) ke sisi BAWAH agar tidak saling tumpang tindih
+                    if (reservedOnCur && targetNodeEl) {
+                        var bCur = getBox(curEl);
+                        var bTar = getBox(targetNodeEl);
+                        var targetBelow = bTar.cy > bCur.cy + 2;
+                        var defaultSide = (Math.abs(bTar.cx - bCur.cx) < 2.5)
+                            ? (targetBelow ? 'bottom' : 'right')
+                            : (bTar.cx > bCur.cx ? 'right' : 'left');
+
+                        if (defaultSide === reservedOnCur) {
+                            if (targetBelow) {
+                                chosenExit = 'bottom';
+                            } else {
+                                chosenExit = (reservedOnCur === 'right') ? 'left' : 'right';
+                            }
+                        }
+                    }
+
+                    connectElements(curEl, targetNodeEl, {
+                        isAdjacent: (nextIdx === i + 1),
+                        exitPort: chosenExit
                     });
                 } else if (primaryStepOut && primaryStepOut.fromIdx === i && primaryStepOut.branch === 0) {
                     var outEl = document.getElementById('offpage-out-' + pageIdx);
@@ -3802,12 +4005,14 @@ function drawConnectors(skipRezoom) {
                 } else {
                     var procInline = findInlineLinkFor(i, 0);
                     if (procInline) {
-                        drawInlineOutgoing(curEl, procInline, 'right');
+                        var prefOutSide = (reservedForInlineIn[curEl.id] === 'right') ? 'left' : 'right';
+                        drawInlineOutgoing(curEl, procInline, prefOutSide);
                     }
                 }
             }
         }
 
+        // 3. Off-Page Connector INLINE MASUK dari halaman lain menuju langkah pada halaman ini
         for (var il = 0; il < plan.inlineLinks.length; il++) {
             var incLink = plan.inlineLinks[il];
             if (incLink.toPage === pageIdx) {

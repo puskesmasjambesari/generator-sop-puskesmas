@@ -2139,7 +2139,7 @@ function buildStepRowHtml(globalIdx, sItem, assignIds) {
         }
     }
 
-    var ketText = (sItem.keterangan && sItem.keterangan.trim() !== '') ? escapeHtml(sItem.keterangan.trim()) : '';
+    var ketText = (sItem.keterangan && sItem.keterangan.trim() !== '') ? formatHyphenatedText(sItem.keterangan.trim()) : '';
 
     // Kolom Mutu Baku (Kelengkapan, Waktu, Output) menggunakan pemenggalan suku kata otomatis bertanda '-'
     return '<tr class="step-row">' +
